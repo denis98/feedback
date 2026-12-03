@@ -5,14 +5,13 @@
  * single selected region of the screen.
  *
  * Strategy (both scopes):
- *   1. Screen Capture API (getDisplayMedia + preferCurrentTab) – grabs a real,
- *      pixel-perfect frame of the current tab. When a target element is given,
- *      the frame is cropped to the element's bounding box. This is the only way
- *      to reproduce the page exactly as the user sees it (fonts, images,
- *      canvas/WebGL, cross-origin content, shadow DOM, …).
- *   2. modern-screenshot (domToPng) fallback – no permission required, but
- *      re-renders the DOM and can drop styles/images. Used only when Screen
- *      Capture is unavailable or the user denies the permission prompt.
+ *   - Default: modern-screenshot (domToPng) re-renders the DOM. No permission
+ *     prompt, works in every browser; may drop canvas/WebGL, cross-origin
+ *     iframes or some fonts.
+ *   - `pixelPerfect`: Screen Capture API (getDisplayMedia + preferCurrentTab)
+ *     grabs a real frame of the tab, cropped to the selection. The browser asks
+ *     once; the stream is kept for further shots until releaseScreenCapture().
+ *     Falls back to the DOM render when unavailable or denied.
  *
  * Widget elements are hidden before capture and restored afterwards.
  */
@@ -29,6 +28,8 @@ export interface ScreenshotOptions {
   clip?: { x: number; y: number; width: number; height: number };
   /** Include the mouse cursor. Default: false */
   cursor?: boolean;
+  /** Use the Screen Capture API (permission prompt) instead of the DOM render. */
+  pixelPerfect?: boolean;
 }
 
 /** A rectangle in device pixels of a captured frame. */
@@ -286,7 +287,7 @@ function applyPrunedSize(clone: Node): void {
   clone.style.height = height;
 }
 
-// ── Method 1: modern-screenshot (fallback) ────────────────────────────────────
+// ── Method 1: modern-screenshot (default) ─────────────────────────────────────
 
 async function captureViaModernScreenshot(cursor: boolean): Promise<string> {
   const hidden = hideWidgets();
@@ -316,7 +317,7 @@ async function captureViaModernScreenshot(cursor: boolean): Promise<string> {
 
 // ── Method 2: Screen Capture API (full page + cropped region) ─────────────────
 
-function isScreenCaptureSupported(): boolean {
+export function isScreenCaptureSupported(): boolean {
   return (
     typeof navigator !== 'undefined' &&
     typeof navigator.mediaDevices?.getDisplayMedia === 'function' &&
@@ -329,10 +330,20 @@ function isScreenCaptureSupported(): boolean {
  * provided (CSS px, viewport-relative) the frame is cropped to that region,
  * yielding a pixel-perfect screenshot of just the selected element.
  */
-async function captureViaScreenCaptureAPI(
-  cursor: boolean,
-  clip?: { x: number; y: number; width: number; height: number },
-): Promise<string> {
+// Kept open between shots so "add another image" doesn't prompt again.
+let liveStream: MediaStream | null = null;
+
+/** Stops the kept screen-capture stream (ends the browser's sharing indicator). */
+export function releaseScreenCapture(): void {
+  liveStream?.getTracks().forEach((t) => t.stop());
+  liveStream = null;
+}
+
+async function getCaptureTrack(cursor: boolean): Promise<MediaStreamTrack> {
+  const kept = liveStream?.getVideoTracks()[0];
+  // The user may have ended sharing via the browser bar in between.
+  if (kept?.readyState === 'live') return kept;
+  releaseScreenCapture();
   const stream = await navigator.mediaDevices.getDisplayMedia({
     video: {
       displaySurface: 'browser',
@@ -341,20 +352,34 @@ async function captureViaScreenCaptureAPI(
     preferCurrentTab: true,
     audio: false,
   } as DisplayMediaStreamOptions & MediaStreamConstraints);
-
   const track = stream.getVideoTracks()[0];
-  if (!track) throw new Error('No video track');
+  if (!track) {
+    stream.getTracks().forEach((t) => t.stop());
+    throw new Error('No video track');
+  }
+  liveStream = stream;
+  return track;
+}
+
+async function captureViaScreenCaptureAPI(
+  cursor: boolean,
+  clip?: { x: number; y: number; width: number; height: number },
+): Promise<string> {
+  const track = await getCaptureTrack(cursor);
 
   try {
     const imageCapture = new ImageCapture(track);
 
     const hidden = hideWidgets();
     const restoreCur = cursor ? null : hideCursor();
-    await waitForRepaint();
-
-    const bitmap = await imageCapture.grabFrame();
-    restoreCur?.();
-    restoreWidgets(hidden);
+    let bitmap: ImageBitmap;
+    try {
+      await waitForRepaint();
+      bitmap = await imageCapture.grabFrame();
+    } finally {
+      restoreCur?.();
+      restoreWidgets(hidden);
+    }
 
     const crop: CropRect = clip
       ? computeCropRect(bitmap.width, bitmap.height, window.innerWidth, window.innerHeight, clip)
@@ -368,8 +393,9 @@ async function captureViaScreenCaptureAPI(
     ctx.drawImage(bitmap, crop.sx, crop.sy, crop.sw, crop.sh, 0, 0, crop.sw, crop.sh);
 
     return canvas.toDataURL('image/png');
-  } finally {
-    stream.getTracks().forEach((t) => t.stop());
+  } catch (err) {
+    releaseScreenCapture();
+    throw err;
   }
 }
 
@@ -454,7 +480,10 @@ async function cropDataUrl(
 }
 
 export async function captureScreenshot(options: ScreenshotOptions = {}): Promise<string> {
-  const { targetEl, cursor = false } = options;
+  const { targetEl, cursor = false, pixelPerfect = false } = options;
+  // Let the UI state that triggered the capture (e.g. the "capturing…" bar)
+  // render first, so hideWidgets() catches it. Well within user activation.
+  await waitForRepaint();
 
   // Resolve the crop region (viewport-relative CSS px): explicit clip wins,
   // otherwise derive it from the target element (scrolling it into view first).
@@ -465,8 +494,8 @@ export async function captureScreenshot(options: ScreenshotOptions = {}): Promis
     clip = { x: rect.left, y: rect.top, width: rect.width, height: rect.height };
   }
 
-  // Preferred path: pixel-perfect capture of the tab, cropped to the selection.
-  if (isScreenCaptureSupported()) {
+  // Opt-in: pixel-perfect capture of the tab, cropped to the selection.
+  if (pixelPerfect && isScreenCaptureSupported()) {
     try {
       return await captureViaScreenCaptureAPI(cursor, clip);
     } catch (err) {
@@ -480,7 +509,7 @@ export async function captureScreenshot(options: ScreenshotOptions = {}): Promis
     }
   }
 
-  // Fallback: re-render the DOM (no permission needed, lower fidelity).
+  // Default: re-render the DOM (no permission needed).
   const full = await captureViaModernScreenshot(cursor);
   return clip ? cropDataUrl(full, clip) : full;
 }

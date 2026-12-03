@@ -29,6 +29,8 @@ export interface Messages {
     fullScreen: string;
     skip: string;
     withoutScreenshot: string;
+    pixelPerfect: string;
+    pixelPerfectHint: string;
     /** `{label}` = the selected zone/region label. */
     selected: string;
     continue: string;
@@ -87,8 +89,6 @@ export interface Messages {
     undoTitle: string;
     clear: string;
     clearTitle: string;
-    cancel: string;
-    save: string;
   };
 }
 
@@ -106,28 +106,30 @@ const en: Messages = {
   types: { bug: 'Bug', feature: 'Feature', general: 'General' },
   typesLong: { bug: 'Bug Report', feature: 'Feature Request', general: 'General Feedback' },
   selection: {
-    prompt: '🎯 Drag to select an area or click an element –',
-    fullScreen: '🖥 Whole screen',
+    prompt: 'Drag to select an area or click an element –',
+    fullScreen: 'Whole screen',
     skip: 'Skip',
     withoutScreenshot: 'Without screenshot',
-    selected: '📍 {label} selected',
+    pixelPerfect: 'Pixel-perfect',
+    pixelPerfectHint: 'Exact capture of the tab. The browser asks once for permission.',
+    selected: '{label} selected',
     continue: 'Continue →',
     clearSelection: 'Clear selection',
     cancel: 'Cancel',
     region: 'Area {width}×{height}',
   },
-  capturing: '📸 Capturing screenshot…',
+  capturing: 'Capturing screenshot…',
   form: {
     heading: 'Send feedback',
     close: 'Close feedback',
     screenshots: 'Screenshots',
-    screenshotsHint: 'click to enlarge & annotate',
-    noScreenshot: 'No screenshot yet. Capture an area via “Add image”.',
+    screenshotsHint: 'draw on the image to mark something',
+    noScreenshot: 'Drag an image here or click to upload – or capture an area of the page.',
     imageHint: 'Tip: drag images here or paste them with Ctrl+V / ⌘V.',
-    uploadImage: '📁 Upload image',
+    uploadImage: 'Upload image',
     dropHere: 'Drop image here',
     imageRejected: 'Some files could not be added – only images are supported.',
-    enlargeTitle: 'Enlarge & annotate',
+    enlargeTitle: 'Show this image',
     remove: 'Remove',
     removeScreenshot: 'Remove screenshot {index}',
     title: 'Title',
@@ -137,7 +139,7 @@ const en: Messages = {
     optional: '(optional)',
     requiredField: 'Please fill in “{field}”.',
     invalidEmail: '“{field}”: please enter a valid email address.',
-    submitError: '⚠️ {message} – your feedback is preserved.',
+    submitError: '{message} – your feedback is preserved.',
     addScreenshot: '＋ Add image',
     submit: 'Submit',
     submitting: 'Sending…',
@@ -152,17 +154,15 @@ const en: Messages = {
   },
   annotator: {
     title: 'Edit screenshot',
-    pen: '✏️ Pen',
+    pen: 'Pen',
     penTitle: 'Freehand draw',
     rect: '▭ Box',
     rectTitle: 'Mark rectangle',
     color: 'Color {color}',
     undo: '↶ Undo',
     undoTitle: 'Undo',
-    clear: '🗑 Clear',
+    clear: 'Clear',
     clearTitle: 'Clear all',
-    cancel: 'Cancel',
-    save: '✓ Apply',
   },
 };
 
@@ -176,28 +176,31 @@ const de: Messages = {
   types: { bug: 'Bug', feature: 'Feature', general: 'Allgemein' },
   typesLong: { bug: 'Fehler melden', feature: 'Funktionswunsch', general: 'Allgemeines Feedback' },
   selection: {
-    prompt: '🎯 Bereich aufziehen oder Element anklicken –',
-    fullScreen: '🖥 Ganzer Bildschirm',
+    prompt: 'Bereich aufziehen oder Element anklicken –',
+    fullScreen: 'Ganzer Bildschirm',
     skip: 'Überspringen',
     withoutScreenshot: 'Ohne Screenshot',
-    selected: '📍 {label} ausgewählt',
+    pixelPerfect: 'Pixelgenau',
+    pixelPerfectHint: 'Exakte Aufnahme des Tabs. Der Browser fragt einmal nach der Freigabe.',
+    selected: '{label} ausgewählt',
     continue: 'Weiter →',
     clearSelection: 'Auswahl entfernen',
     cancel: 'Abbrechen',
     region: 'Bereich {width}×{height}',
   },
-  capturing: '📸 Screenshot wird erstellt…',
+  capturing: 'Screenshot wird erstellt…',
   form: {
     heading: 'Feedback senden',
     close: 'Feedback schließen',
     screenshots: 'Screenshots',
-    screenshotsHint: 'anklicken zum Vergrößern & Markieren',
-    noScreenshot: 'Noch kein Screenshot. Über „Weiteres Bild“ einen Bereich aufnehmen.',
+    screenshotsHint: 'auf dem Bild malen, um etwas zu markieren',
+    noScreenshot:
+      'Bild hierher ziehen oder klicken zum Hochladen – oder einen Bereich der Seite aufnehmen.',
     imageHint: 'Tipp: Bilder hierher ziehen oder mit Strg+V / ⌘V einfügen.',
-    uploadImage: '📁 Bild hochladen',
+    uploadImage: 'Bild hochladen',
     dropHere: 'Bild hier ablegen',
     imageRejected: 'Einige Dateien konnten nicht hinzugefügt werden – nur Bilder sind möglich.',
-    enlargeTitle: 'Vergrößern & markieren',
+    enlargeTitle: 'Dieses Bild anzeigen',
     remove: 'Entfernen',
     removeScreenshot: 'Screenshot {index} entfernen',
     title: 'Titel',
@@ -207,7 +210,7 @@ const de: Messages = {
     optional: '(optional)',
     requiredField: 'Bitte „{field}“ ausfüllen.',
     invalidEmail: '„{field}“: bitte eine gültige E-Mail-Adresse angeben.',
-    submitError: '⚠️ {message} – dein Feedback bleibt erhalten.',
+    submitError: '{message} – dein Feedback bleibt erhalten.',
     addScreenshot: '＋ Weiteres Bild',
     submit: 'Absenden',
     submitting: 'Wird gesendet…',
@@ -222,17 +225,15 @@ const de: Messages = {
   },
   annotator: {
     title: 'Screenshot bearbeiten',
-    pen: '✏️ Stift',
+    pen: 'Stift',
     penTitle: 'Freihand zeichnen',
     rect: '▭ Rahmen',
     rectTitle: 'Rechteck markieren',
     color: 'Farbe {color}',
     undo: '↶ Zurück',
     undoTitle: 'Rückgängig',
-    clear: '🗑 Leeren',
+    clear: 'Leeren',
     clearTitle: 'Alles löschen',
-    cancel: 'Abbrechen',
-    save: '✓ Übernehmen',
   },
 };
 

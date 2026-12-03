@@ -88,9 +88,40 @@ describe('FeedbackWidget', () => {
 
     await openTrigger(user, /feedback: feature/i);
 
-    // Form opens with the Feature type active (its modal button is highlighted).
+    // Form opens with the Feature type active.
     const featureBtn = screen.getByRole('button', { name: /feature request/i });
-    expect(featureBtn).toHaveStyle({ color: 'rgb(29, 78, 216)' });
+    expect(featureBtn).toHaveAttribute('aria-pressed', 'true');
+  });
+
+  test('colors: primary applies to trigger and submit; dark mode keeps the brand colour', async () => {
+    const user = userEvent.setup();
+    const { unmount } = renderWidget({
+      selectionMode: 'none',
+      colors: { primary: '#ff0000', onPrimary: '#000000', background: '#fafafa' },
+    });
+    expect(screen.getByRole('button', { name: /open feedback/i })).toHaveStyle({
+      backgroundColor: 'rgb(255, 0, 0)',
+      color: 'rgb(0, 0, 0)',
+    });
+    await openTrigger(user);
+    expect(screen.getByRole('button', { name: /submit/i })).toHaveStyle({
+      backgroundColor: 'rgb(255, 0, 0)',
+    });
+    unmount();
+
+    renderWidget({
+      theme: 'dark',
+      colors: { primary: '#ff0000', background: '#fafafa' },
+      darkColors: { background: '#000000' },
+    });
+    expect(screen.getByRole('button', { name: /open feedback/i })).toHaveStyle({
+      backgroundColor: 'rgb(255, 0, 0)',
+    });
+    await user.hover(screen.getByRole('button', { name: /open feedback/i }));
+    // Light-mode background does not leak into dark mode; darkColors wins.
+    expect(await screen.findByRole('group', { name: /choose feedback type/i })).toHaveStyle({
+      backgroundColor: 'rgb(0, 0, 0)',
+    });
   });
 
   test('skipping selection opens the form modal', async () => {
@@ -120,7 +151,7 @@ describe('FeedbackWidget', () => {
     // Removing the screenshot empties the gallery.
     await user.click(screen.getByRole('button', { name: /remove screenshot 1/i }));
     expect(screen.queryByAltText(/screenshot 1/i)).not.toBeInTheDocument();
-    expect(screen.getByText(/no screenshot yet/i)).toBeInTheDocument();
+    expect(screen.getByText(/drag an image here/i)).toBeInTheDocument();
   });
 
   test('"Ohne Screenshot" opens the form without capturing', async () => {
@@ -131,7 +162,7 @@ describe('FeedbackWidget', () => {
     await user.click(screen.getByRole('button', { name: /without screenshot/i }));
 
     expect(screen.getByRole('dialog')).toBeInTheDocument();
-    expect(screen.getByText(/no screenshot yet/i)).toBeInTheDocument();
+    expect(screen.getByText(/drag an image here/i)).toBeInTheDocument();
     expect(screen.queryByAltText(/screenshot 1/i)).not.toBeInTheDocument();
   });
 
@@ -151,6 +182,24 @@ describe('FeedbackWidget', () => {
     const img = await screen.findByAltText(/screenshot 1/i);
     expect(img).toHaveAttribute('src', 'data:image/png;base64,UEFTVEVE');
     expect(screen.queryByAltText(/screenshot 2/i)).not.toBeInTheDocument();
+  });
+
+  test('the empty dropzone and the + tile open the file picker', async () => {
+    const user = userEvent.setup();
+    renderWidget({ screenshot: true });
+    await openTrigger(user);
+    await user.click(screen.getByRole('button', { name: /without screenshot/i }));
+
+    const input = screen.getByTestId('feedback-image-input');
+    const pick = vi.spyOn(input, 'click').mockImplementation(() => {});
+    await user.click(screen.getByText(/drag an image here/i).parentElement!);
+    await user.click(screen.getByRole('button', { name: /upload image/i }));
+    expect(pick).toHaveBeenCalledTimes(2);
+
+    await user.upload(input, new File(['x'], 'a.png', { type: 'image/png' }));
+    await screen.findByAltText(/screenshot 1/i);
+    await user.click(screen.getByRole('button', { name: /upload image/i }));
+    expect(pick).toHaveBeenCalledTimes(3);
   });
 
   test('upload button and drag & drop add images; non-images show a notice', async () => {

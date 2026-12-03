@@ -5,27 +5,30 @@
 [![License: MIT](https://img.shields.io/badge/License-MIT-yellow.svg)](./LICENSE)
 
 Lightweight, open-source feedback widget for React. Users report bugs, request
-features, or leave general feedback — optionally with **pixel-perfect
-screenshots** (full page, a clicked element, or a freely drawn region), which
-they can **annotate** right in the browser. Submissions are delivered to any
-webhook (e.g. a ticket system).
+features, or leave general feedback — optionally with **screenshots** (full
+page, a clicked element, or a freely drawn region) that they **draw on** right
+in the dialog. Submissions are delivered to any webhook (e.g. a ticket system).
+Types, fields, texts and colours are configurable.
 
 ## Features
 
 - 🎯 **Flexible selection** — click a single element, **drag a region** over
   several components, pick a registered zone, or capture the full screen.
-- 🖼 **Pixel-perfect screenshots** — Screen Capture API cropped to the selection,
-  with a `modern-screenshot` DOM-render fallback (no permission required).
-- ✏️ **Annotate** — freehand pen + rectangle, colors, undo/clear, flattened into
-  the image on save.
-- 🗂 **Multiple screenshots** per submission with an in-form gallery; add more
-  via “Weiteres Bild”, even after navigating to another page, or add images
-  from other tools: paste (Ctrl+V / ⌘V), drag & drop, or “Bild hochladen”.
+- 🖼 **Screenshots without permission prompts** — rendered from the DOM in
+  every browser; an optional **Pixelgenau** toggle uses the Screen Capture API
+  for an exact image (one prompt per feedback, not per image).
+- ✏️ **Draw on the image** — the dialog shows the screenshot large, with pen,
+  rectangle, colours, undo and clear; inputs sit to the right.
+- 🗂 **Multiple screenshots** per submission; add more via “Weiteres Bild”,
+  even after navigating to another page, or add images from other tools:
+  dropzone, paste (Ctrl+V / ⌘V) or file picker.
+- 🏷 **Your own feedback types** — pick, order and relabel the built-in ones or
+  add your own (`types`).
+- 🎨 **Your colours** — brand colour and palette for light and dark mode.
 - 📝 **Flexible form schema** — declare your own `fields`; values map to the
   submitter (`user`) or arbitrary `custom` data.
 - ✉️ **Contact + thank-you** — optional name/email so you can follow up.
-- 🔌 **Webhook delivery** with retry, optional HMAC signing, and Zod-validated
-  payloads. Zero UI dependencies (inline styles).
+- 🔌 **Webhook delivery** with retry and optional HMAC signing. Zero UI dependencies (inline styles).
 
 ## Install
 
@@ -59,6 +62,49 @@ The provider renders a floating trigger button and the feedback modal. Pass a
 custom `trigger` render-prop to replace the button, or `trigger={null}` to drive
 the widget yourself via `useFeedbackContext()`.
 
+### Flow
+
+1. **Trigger** — hovering the floating button shows one button per feedback
+   type; clicking one starts the report with that type preselected.
+2. **Selection** — the user drags a region or clicks an element (see
+   [Selection modes](#selection-modes)). The bar at the bottom also offers
+   _Ganzer Bildschirm_, _Ohne Screenshot_ and the _Pixelgenau_ checkbox.
+3. **Dialog** — with `screenshot` on, the dialog is wide: the current image on
+   the left, drawable, with the thumbnails and a “+” tile below; the inputs on
+   the right. Without an image the left side is a dropzone. On narrow screens
+   the inputs move below the image. With `screenshot` off it is a compact form.
+4. **Submit** — the payload goes to `webhookUrl`; a returned ticket id/link is
+   shown in the thank-you view.
+
+## Props
+
+| Prop               | Default                         | Purpose                                                         |
+| ------------------ | ------------------------------- | --------------------------------------------------------------- |
+| `webhookUrl`       | —                               | Where the payload is `POST`ed (required).                       |
+| `projectId`        | `'default'`                     | Sent as `payload.projectId`.                                    |
+| `user`             | `null`                          | Known submitter, sent as `payload.user`.                        |
+| `custom`           | `{}`                            | Extra data merged into `payload.custom`.                        |
+| `types`            | `['bug', 'feature', 'general']` | Offered feedback types — see [Feedback types](#feedback-types). |
+| `selectionMode`    | `'hybrid'`                      | See [Selection modes](#selection-modes).                        |
+| `autoDiscovery`    | `true`                          | Treat elements with `data-feedback-zone` as zones.              |
+| `screenshot`       | `false`                         | Enable screenshots, the image pane and image upload.            |
+| `screenshotCursor` | `false`                         | Include the mouse cursor (Pixelgenau only).                     |
+| `collectContact`   | `false`                         | Add optional name + e-mail inputs.                              |
+| `fields`           | `[]`                            | Your own inputs — see [Form fields](#form-fields).              |
+| `showType`         | `true`                          | Show the type selector in the form.                             |
+| `showUrl`          | `true`                          | Show the page URL in the form (always transmitted).             |
+| `position`         | `'bottom-right'`                | Corner of the floating trigger.                                 |
+| `theme`            | `'auto'`                        | `'light'`, `'dark'` or follow the system.                       |
+| `colors`           | —                               | Light-mode colours — see [Colours](#colours-and-theme).         |
+| `darkColors`       | —                               | Dark-mode colours.                                              |
+| `locale`           | `'en'`                          | Built-in texts: `'en'` or `'de'`.                               |
+| `messages`         | —                               | Override any text — see [Localization](#localization).          |
+| `retry`            | 3 retries, exponential backoff  | `{ maxRetries, baseDelay, maxDelay, backoffFactor }`.           |
+| `secret`           | —                               | Sign the body (`X-Feedback-Signature`, HMAC-SHA256).            |
+| `onSuccess`        | —                               | Called with the webhook response.                               |
+| `onError`          | —                               | Called when delivery finally fails.                             |
+| `trigger`          | floating button                 | Render-prop for your own button, or `null` for none.            |
+
 ## Selection modes
 
 | Mode     | Behaviour                                                              |
@@ -69,21 +115,49 @@ the widget yourself via `useFeedbackContext()`.
 | `region` | Drag-to-select region only.                                            |
 | `none`   | Skip selection and open the form directly.                             |
 
-When `screenshot` is enabled the selection bar also offers **🖥 Ganzer
+When `screenshot` is enabled the selection bar also offers **Ganzer
 Bildschirm** and **Ohne Screenshot** (text-only).
+
+## Feedback types
+
+`types` sets which types are offered and in which order; the first is
+preselected. Use the built-in ids (`bug`, `feature`, `general`, labelled by the
+locale) and/or your own:
+
+```tsx
+<FeedbackProvider
+  webhookUrl="/api/feedback"
+  types={[
+    'bug',
+    { id: 'question', label: 'Frage zur Abrechnung', shortLabel: 'Frage' },
+    { id: 'data', label: 'Falsche Daten', icon: '⚠' },
+  ]}
+/>
+```
+
+`label` is shown in the form, `shortLabel` on the floating trigger (defaults to
+`label`), `icon` before both (default: none). The `id` is sent as
+`payload.type`. Pass an object with a built-in id to relabel it.
 
 ## Screenshots
 
-Capture strategy, tuned for fidelity — including a single selected region:
+Capture strategy:
 
-1. **Screen Capture API** (`getDisplayMedia` + `preferCurrentTab`) grabs a real
-   frame of the tab and crops it to the selection. Off-screen elements are
-   scrolled into view first.
-2. **`modern-screenshot` fallback** (`domToPng`) when Screen Capture is
-   unavailable or denied — no permission, lower fidelity.
+1. **Default: `modern-screenshot`** (`domToPng`) re-renders the visible page
+   and crops it to the selection. No permission prompt, same in every browser.
+   Canvas/WebGL, cross-origin iframes or some fonts can come out differently.
+2. **Pixelgenau** (checkbox in the selection bar, Chrome/Edge only): the Screen
+   Capture API (`getDisplayMedia` + `preferCurrentTab`) grabs a real frame of
+   the tab. The browser asks once; the share stays open for further images and
+   ends when the feedback is sent or closed. Falls back to 1. when denied.
 
-Images from other sources can be added while the form is open: paste them
-(Ctrl+V / ⌘V), drop them onto the form, or pick files via “Bild hochladen”.
+Off-screen elements are scrolled into view first.
+
+Images from other sources can be added while the form is open: drop them on
+the dialog (without an image the left side is a dropzone you can also click),
+paste them (Ctrl+V / ⌘V), or pick files via “Bild hochladen” / the “+” tile.
+The user draws on the image shown large; each stroke is merged into the PNG
+right away, and the thumbnails switch between images.
 Any browser-readable format is converted to PNG and downscaled to at most
 2560 px on the longest edge (`MAX_IMAGE_EDGE`) to keep the payload small.
 Pasting into a text field that also receives text (e.g. cells copied from
@@ -92,7 +166,20 @@ Excel) inserts the text only.
 Screenshots are delivered as base64 PNG data URLs (`screenshots: string[]`, plus
 `screenshot` = the first, for backward compatibility).
 
-## Flexible form fields
+## Form fields
+
+The right-hand side of the dialog is built from these parts:
+
+| Part                  | Controlled by                                                                              | Default |
+| --------------------- | ------------------------------------------------------------------------------------------ | ------- |
+| Feedback type buttons | `showType`                                                                                 | shown   |
+| Page URL              | `showUrl`                                                                                  | shown   |
+| Title (required)      | always shown                                                                               | —       |
+| Description           | always shown                                                                               | —       |
+| Name + e-mail         | `collectContact`                                                                           | hidden  |
+| Your own inputs       | `fields` (text, e-mail, textarea, select; required or optional; hidden with a fixed value) | none    |
+
+A form without contact fields simply leaves out `collectContact`.
 
 ```tsx
 <FeedbackProvider
@@ -173,13 +260,38 @@ Two display-only flags let you hide elements that are redundant in your setup
 trigger) and `showUrl={false}` (page URL stays in `context.url` and the
 description).
 
+## Colours and theme
+
+`theme` picks light, dark or `auto` (follows the system). `colors` overrides the
+light palette, `darkColors` the dark one. Your brand colours (`primary`,
+`onPrimary`) from `colors` carry over to dark mode unless `darkColors` sets
+them, so a brand colour usually needs one line:
+
+```tsx
+<FeedbackProvider webhookUrl="/api/feedback" colors={{ primary: '#0f766e' }} />
+```
+
+| Key               | Used for                                                    | Light     | Dark      |
+| ----------------- | ----------------------------------------------------------- | --------- | --------- |
+| `primary`         | Trigger, primary buttons, selected type and image, dropzone | `#2563eb` | `#2563eb` |
+| `onPrimary`       | Text on `primary`                                           | `#ffffff` | `#ffffff` |
+| `background`      | Dialog and type picker                                      | `#ffffff` | `#1f2937` |
+| `text`            | Text                                                        | `#111827` | `#f9fafb` |
+| `mutedText`       | Hints, placeholders                                         | `#6b7280` | `#9ca3af` |
+| `border`          | Borders and dividers                                        | `#e5e7eb` | `#374151` |
+| `inputBackground` | Inputs and secondary buttons                                | `#f9fafb` | `#374151` |
+
+Any CSS colour works. Selected states are a light tint of `primary`
+(`color-mix`). The drawing colours, the selection bar and the image editor's
+dark toolbar stay fixed so they read well on any screenshot.
+
 ## Webhook payload
 
 ```ts
 interface WebhookPayload {
   projectId: string;
   feedbackId: string; // UUID
-  type: 'bug' | 'feature' | 'general';
+  type: string; // 'bug' | 'feature' | 'general' or your own type id
   title: string;
   description: string;
   zone: ZoneInfo | null;

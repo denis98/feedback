@@ -68,6 +68,40 @@ describe('submit flow (integration)', () => {
     expect(capturedPayloads[0]?.projectId).toBe('test-project');
   });
 
+  test('custom types: own labels in trigger and form, id sent as payload.type', async () => {
+    const user = userEvent.setup();
+    render(
+      <FeedbackProvider
+        webhookUrl={WEBHOOK_URL}
+        selectionMode="none"
+        types={[
+          'bug',
+          { id: 'question', label: 'Question about billing', shortLabel: 'Question' },
+          { id: 'bug-data', label: 'Wrong data', icon: '#' },
+        ]}
+      >
+        <div>App</div>
+      </FeedbackProvider>,
+    );
+
+    await user.hover(screen.getByRole('button', { name: /open feedback/i }));
+    expect(await screen.findByText('Question')).toBeInTheDocument();
+    await user.click(screen.getByRole('button', { name: 'Feedback: Question about billing' }));
+
+    // Built-in id keeps its locale label; custom ones use theirs.
+    expect(screen.getByRole('button', { name: 'Bug Report' })).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: '# Wrong data' })).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Question about billing' })).toHaveAttribute(
+      'aria-pressed',
+      'true',
+    );
+
+    await user.type(screen.getByLabelText(/title/i), 'How do invoices work?');
+    await user.click(screen.getByRole('button', { name: /submit/i }));
+    await waitFor(() => expect(capturedPayloads).toHaveLength(1));
+    expect(capturedPayloads[0]?.type).toBe('question');
+  });
+
   test('shows ticket ID in success view', async () => {
     render(
       <FeedbackProvider webhookUrl={WEBHOOK_URL} projectId="test-project">

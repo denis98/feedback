@@ -1,7 +1,24 @@
 import type { ReactNode } from 'react';
 import type { DeepPartial, Messages } from './i18n.js';
 
-export type FeedbackType = 'bug' | 'feature' | 'general';
+/** Built-in types, or any id of your own (see FeedbackTypeOption). */
+// `string & {}` keeps editor autocompletion for the built-in ids.
+export type FeedbackType = 'bug' | 'feature' | 'general' | (string & {});
+
+/**
+ * A feedback type with its own wording. Built-in ids take their labels and
+ * icon from the locale unless overridden here; a custom id should set `label`.
+ */
+export interface FeedbackTypeOption {
+  /** Sent as `payload.type`. */
+  id: FeedbackType;
+  /** Label in the form's type selector. Default: built-in label, else `id`. */
+  label?: string;
+  /** Label on the floating trigger. Default: built-in short label, else `label`. */
+  shortLabel?: string;
+  /** Optional emoji or short text shown before the label. Default: none. */
+  icon?: string;
+}
 
 export type SelectionMode = 'zone' | 'pixel' | 'hybrid' | 'region' | 'none';
 
@@ -14,6 +31,22 @@ export interface ClipRect {
 }
 
 export type Theme = 'light' | 'dark' | 'auto';
+
+/** Widget colours (any CSS colour). See `colors` / `darkColors`. */
+export interface FeedbackColors {
+  /** Brand colour: trigger, primary buttons, selected type, links, focus marks. */
+  primary: string;
+  /** Text on `primary`. */
+  onPrimary: string;
+  /** Dialog and type-picker background. */
+  background: string;
+  text: string;
+  /** Hints, placeholders, secondary text. */
+  mutedText: string;
+  border: string;
+  /** Inputs and secondary buttons. */
+  inputBackground: string;
+}
 
 export type Position = 'bottom-right' | 'bottom-left' | 'top-right' | 'top-left';
 
@@ -110,7 +143,8 @@ export interface FeedbackProviderConfig {
   projectId?: string;
   user?: UserInfo | null;
   custom?: Record<string, unknown>;
-  types?: FeedbackType[];
+  /** Types offered, in order; the first is preselected. Default: bug, feature, general. */
+  types?: (FeedbackType | FeedbackTypeOption)[];
   retry?: Partial<RetryConfig>;
   selectionMode?: SelectionMode;
   autoDiscovery?: boolean;
@@ -134,6 +168,13 @@ export interface FeedbackProviderConfig {
   fields?: FeedbackField[];
   position?: Position;
   theme?: Theme;
+  /**
+   * Colour overrides for light mode. `primary`/`onPrimary` also apply in dark
+   * mode unless `darkColors` sets them.
+   */
+  colors?: Partial<FeedbackColors>;
+  /** Colour overrides for dark mode (`theme="dark"`, or `auto` on a dark system). */
+  darkColors?: Partial<FeedbackColors>;
   /**
    * Selects the built-in message pack: `'en'` (default) or `'de'`. Unknown
    * locales fall back to English. Combine with `messages` to add languages.
@@ -173,13 +214,17 @@ export interface ResolvedConfig {
   projectId: string;
   user: UserInfo | null;
   custom: Record<string, unknown>;
-  types: FeedbackType[];
+  types: Required<FeedbackTypeOption>[];
   retry: Partial<RetryConfig> | undefined;
   selectionMode: SelectionMode;
   screenshot: boolean;
   fields: FeedbackField[];
   position: Position;
   theme: Theme;
+  /** Dark mode in effect (theme, or the system setting for `auto`). */
+  dark: boolean;
+  /** Palette for the current mode, defaults merged with overrides. */
+  colors: FeedbackColors;
   /** Resolved message dictionary (built-in pack merged with overrides). */
   messages: Messages;
   showType: boolean;
@@ -216,6 +261,9 @@ export interface FeedbackContextValue {
    * Survives SPA navigation between opening and submitting.
    */
   pageUrl: string;
+  /** Capture via the Screen Capture API (exact, one permission prompt) instead of the DOM render. */
+  pixelPerfect: boolean;
+  setPixelPerfect: (on: boolean) => void;
 
   // ── Draft (lifted here so it survives the modal unmounting during capture
   //    and SPA page navigation between captures) ──

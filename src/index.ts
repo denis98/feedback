@@ -11,7 +11,12 @@ export { formatters } from './formatters.js';
 export { buildPayload } from './utils/payload-builder.js';
 export { submitWithRetry, WebhookError } from './utils/retry.js';
 export { getCssPath } from './utils/css-selector.js';
-export { captureScreenshot, resolveTargetElement } from './utils/screenshot.js';
+export {
+  captureScreenshot,
+  isScreenCaptureSupported,
+  releaseScreenCapture,
+  resolveTargetElement,
+} from './utils/screenshot.js';
 export type { ScreenshotOptions } from './utils/screenshot.js';
 export { startAutoDiscovery } from './components/AutoDiscovery.js';
 
@@ -22,6 +27,8 @@ export type { Messages, DeepPartial } from './i18n.js';
 // Types
 export type {
   FeedbackType,
+  FeedbackTypeOption,
+  FeedbackColors,
   SelectionMode,
   Theme,
   Position,

@@ -11,9 +11,14 @@ import type {
 } from '../types.js';
 import { FeedbackWidget } from './FeedbackWidget.js';
 import { startAutoDiscovery } from './AutoDiscovery.js';
-import { captureScreenshot, resolveTargetElement } from '../utils/screenshot.js';
+import {
+  captureScreenshot,
+  releaseScreenCapture,
+  resolveTargetElement,
+} from '../utils/screenshot.js';
 import { resolveMessages } from '../i18n.js';
-import type { FeedbackType, ClipRect, FeedbackField } from '../types.js';
+import { isDarkTheme, resolveColors } from '../theme.js';
+import type { FeedbackType, FeedbackTypeOption, ClipRect, FeedbackField } from '../types.js';
 
 interface FeedbackProviderProps extends FeedbackProviderConfig {
   children: ReactNode;
@@ -35,6 +40,8 @@ export function FeedbackProvider({
   fields = [],
   position = 'bottom-right',
   theme = 'auto',
+  colors,
+  darkColors,
   locale = 'en',
   messages,
   showType = true,
@@ -50,13 +57,18 @@ export function FeedbackProvider({
 
   // Draft lives here (not in the modal) so it survives the modal unmounting
   // during capture and SPA page navigation between captures.
-  const [draftType, setDraftType] = useState<FeedbackType>(types[0] ?? 'general');
+  const firstType =
+    (types[0] && (typeof types[0] === 'string' ? types[0] : types[0].id)) ?? 'general';
+  const [draftType, setDraftType] = useState<FeedbackType>(firstType);
   const [draftTitle, setDraftTitle] = useState('');
   const [draftDescription, setDraftDescription] = useState('');
   const [screenshots, setScreenshots] = useState<string[]>([]);
   // URL of the page the feedback is about, captured when the widget opens so it
   // survives SPA navigation between opening and submitting.
   const [pageUrl, setPageUrl] = useState('');
+  // Opt-in Screen Capture (one permission prompt per feedback session).
+  const [pixelPerfect, setPixelPerfect] = useState(false);
+  useEffect(() => releaseScreenCapture, []);
 
   // Flexible form schema: optional contact fields (sugar) + app-defined fields.
   const resolvedFields = useMemo<FeedbackField[]>(() => {
@@ -148,6 +160,7 @@ export function FeedbackProvider({
           ...(clip !== undefined && { clip }),
           ...(targetEl !== undefined && { targetEl }),
           cursor: screenshotCursor,
+          pixelPerfect,
         });
         setScreenshots((prev) => [...prev, data]);
       } catch (err) {
@@ -155,7 +168,7 @@ export function FeedbackProvider({
       }
       setPhase('form');
     },
-    [selectedZone, screenshot, screenshotCursor],
+    [selectedZone, screenshot, screenshotCursor, pixelPerfect],
   );
 
   const openWidget = useCallback(() => {
@@ -201,16 +214,38 @@ export function FeedbackProvider({
   }, []);
 
   const closeWidget = useCallback(() => {
+    releaseScreenCapture();
     setPhase('idle');
     setSelectedZone(null);
     setDraftTitle('');
     setDraftDescription('');
     setFieldValues(initialFieldValues());
-    setDraftType(types[0] ?? 'general');
+    setDraftType(firstType);
     setScreenshots([]);
-  }, [types, initialFieldValues]);
+  }, [firstType, initialFieldValues]);
 
   const resolvedMessages = useMemo(() => resolveMessages(locale, messages), [locale, messages]);
+  const dark = isDarkTheme(theme);
+  const resolvedColors = useMemo(
+    () => resolveColors(dark, colors, darkColors),
+    [dark, colors, darkColors],
+  );
+
+  const resolvedTypes = useMemo(
+    () =>
+      types.map((t): Required<FeedbackTypeOption> => {
+        const o = typeof t === 'string' ? { id: t } : t;
+        const builtIn = (['bug', 'feature', 'general'] as const).find((b) => b === o.id);
+        const label = o.label ?? (builtIn ? resolvedMessages.typesLong[builtIn] : o.id);
+        return {
+          id: o.id,
+          label,
+          shortLabel: o.shortLabel ?? (builtIn ? resolvedMessages.types[builtIn] : label),
+          icon: o.icon ?? '',
+        };
+      }),
+    [types, resolvedMessages],
+  );
 
   const config = useMemo<ResolvedConfig>(
     () => ({
@@ -218,13 +253,15 @@ export function FeedbackProvider({
       projectId,
       user,
       custom,
-      types,
+      types: resolvedTypes,
       retry,
       selectionMode,
       screenshot,
       fields: resolvedFields,
       position,
       theme,
+      dark,
+      colors: resolvedColors,
       messages: resolvedMessages,
       showType,
       showUrl,
@@ -237,13 +274,15 @@ export function FeedbackProvider({
       projectId,
       user,
       custom,
-      types,
+      resolvedTypes,
       retry,
       selectionMode,
       screenshot,
       resolvedFields,
       position,
       theme,
+      dark,
+      resolvedColors,
       resolvedMessages,
       showType,
       showUrl,
@@ -268,6 +307,8 @@ export function FeedbackProvider({
       selectedZone,
       setSelectedZone,
       pageUrl,
+      pixelPerfect,
+      setPixelPerfect,
       draftType,
       setDraftType,
       draftTitle,
@@ -294,6 +335,7 @@ export function FeedbackProvider({
       closeWidget,
       selectedZone,
       pageUrl,
+      pixelPerfect,
       draftType,
       draftTitle,
       draftDescription,

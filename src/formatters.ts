@@ -1,11 +1,18 @@
 import type { WebhookPayload, ZoneInfo, FeedbackContext } from './types.js';
 
-const TYPE_LABELS = { bug: 'Bug Report', feature: 'Feature Request', general: 'General Feedback' };
+const TYPE_LABELS: Record<string, string> = {
+  bug: 'Bug Report',
+  feature: 'Feature Request',
+  general: 'General Feedback',
+};
+// Custom types have no built-in label: fall back to their id.
+const typeLabel = (type: string) =>
+  Object.prototype.hasOwnProperty.call(TYPE_LABELS, type) ? TYPE_LABELS[type]! : type;
 
 export const formatters = {
   toMarkdown(payload: WebhookPayload): string {
     const lines: string[] = [
-      `## ${TYPE_LABELS[payload.type]}: ${payload.title}`,
+      `## ${typeLabel(payload.type)}: ${payload.title}`,
       '',
       payload.description,
       '',
@@ -29,7 +36,7 @@ export const formatters = {
 
   toPlainText(payload: WebhookPayload): string {
     const lines: string[] = [
-      `${TYPE_LABELS[payload.type]}: ${payload.title}`,
+      `${typeLabel(payload.type)}: ${payload.title}`,
       '='.repeat(50),
       '',
       payload.description,
@@ -57,7 +64,7 @@ export const formatters = {
 
     return `
 <article>
-  <h2>${escape(TYPE_LABELS[payload.type])}: ${escape(payload.title)}</h2>
+  <h2>${escape(typeLabel(payload.type))}: ${escape(payload.title)}</h2>
   <p>${escape(payload.description).replace(/\n/g, '<br>')}</p>
   ${payload.zone ? `<p><strong>Zone:</strong> ${escape(payload.zone.label)}</p>` : ''}
   <table>
