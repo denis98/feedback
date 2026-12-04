@@ -15,7 +15,7 @@ import type { Messages } from '../i18n.js';
  * (so the export stays full-res) and scaled down for display.
  */
 
-type Tool = 'pen' | 'rect';
+type Tool = 'pen' | 'rect' | 'redact';
 
 interface Point {
   x: number;
@@ -24,7 +24,7 @@ interface Point {
 
 type Shape =
   | { type: 'pen'; color: string; width: number; points: Point[] }
-  | { type: 'rect'; color: string; width: number; start: Point; end: Point };
+  | { type: 'rect' | 'redact'; color: string; width: number; start: Point; end: Point };
 
 const COLORS = ['#ef4444', '#f59e0b', '#22c55e', '#3b82f6', '#111827', '#ffffff'];
 const DEFAULT_COLOR = '#ef4444';
@@ -79,7 +79,13 @@ export function ScreenshotAnnotator({
     } else {
       const x = Math.min(s.start.x, s.end.x);
       const y = Math.min(s.start.y, s.end.y);
-      ctx.strokeRect(x, y, Math.abs(s.end.x - s.start.x), Math.abs(s.end.y - s.start.y));
+      const w = Math.abs(s.end.x - s.start.x);
+      const h = Math.abs(s.end.y - s.start.y);
+      if (s.type === 'redact') {
+        // Opaque fill: the covered pixels are gone once the image is flattened.
+        ctx.fillStyle = '#000';
+        ctx.fillRect(x, y, w, h);
+      } else ctx.strokeRect(x, y, w, h);
     }
   };
 
@@ -138,7 +144,7 @@ export function ScreenshotAnnotator({
     drawingRef.current =
       tool === 'pen'
         ? { type: 'pen', color, width, points: [p] }
-        : { type: 'rect', color, width, start: p, end: p };
+        : { type: tool, color, width, start: p, end: p };
     redraw();
   };
 
@@ -184,6 +190,7 @@ export function ScreenshotAnnotator({
           <button
             type="button"
             onClick={() => setTool('pen')}
+            aria-pressed={tool === 'pen'}
             style={{ ...s.toolBtn, ...(tool === 'pen' ? s.toolBtnActive : {}) }}
             title={m.penTitle}
           >
@@ -192,10 +199,20 @@ export function ScreenshotAnnotator({
           <button
             type="button"
             onClick={() => setTool('rect')}
+            aria-pressed={tool === 'rect'}
             style={{ ...s.toolBtn, ...(tool === 'rect' ? s.toolBtnActive : {}) }}
             title={m.rectTitle}
           >
             {m.rect}
+          </button>
+          <button
+            type="button"
+            onClick={() => setTool('redact')}
+            aria-pressed={tool === 'redact'}
+            style={{ ...s.toolBtn, ...(tool === 'redact' ? s.toolBtnActive : {}) }}
+            title={m.redactTitle}
+          >
+            {m.redact}
           </button>
         </div>
 
@@ -206,6 +223,7 @@ export function ScreenshotAnnotator({
               type="button"
               onClick={() => setColor(c)}
               aria-label={format(m.color, { color: c })}
+              aria-pressed={color === c}
               style={{
                 ...s.swatch,
                 backgroundColor: c,
@@ -285,8 +303,10 @@ function getStyles(primary: string) {
       fontWeight: 500,
     },
     toolBtnActive: {
-      borderColor: primary,
-      backgroundColor: tint(primary, '#1f2937', 35),
+      // Shorthands like the base style: React drops a longhand on toggle-off,
+      // which would also wipe the colour set by the shorthand.
+      border: `1px solid ${primary}`,
+      background: tint(primary, '#1f2937', 35),
       color: '#ffffff',
     },
     swatch: {

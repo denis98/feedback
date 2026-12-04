@@ -2,23 +2,26 @@ import React, { useCallback, useEffect, useRef, useState, FormEvent } from 'reac
 import { useFeedbackContext } from '../context/FeedbackContext.js';
 import { buildPayload } from '../utils/payload-builder.js';
 import { submitWithRetry } from '../utils/retry.js';
+import { enqueueFeedback, isQueueSupported, isTransientFailure } from '../utils/offline-queue.js';
 import { ScreenshotAnnotator } from './ScreenshotAnnotator.js';
 import { blobToPngDataUrl } from '../utils/screenshot.js';
 import { format } from '../i18n.js';
 import type { Messages } from '../i18n.js';
-import type { FeedbackColors, WebhookResponse } from '../types.js';
+import type { FeedbackColors, WebhookPayload, WebhookResponse } from '../types.js';
 import { tint } from '../theme.js';
 
 type SubmitState =
   | { status: 'idle' }
   | { status: 'submitting' }
   | { status: 'success'; result: WebhookResponse }
+  | { status: 'queued' }
   | { status: 'error'; error: Error };
 
 export function FeedbackModal() {
   const {
     config,
     closeWidget,
+    draftDirty,
     selectedZone,
     pageUrl,
     draftType,
@@ -34,11 +37,15 @@ export function FeedbackModal() {
     removeScreenshotAt,
     addAnotherScreenshot,
     addScreenshot,
+    diagnostics,
   } = useFeedbackContext();
+  const [includeDiagnostics, setIncludeDiagnostics] = useState(true);
 
   const m = config.messages;
   const visibleFields = config.fields.filter((f) => !f.hidden);
   const [submitState, setSubmitState] = useState<SubmitState>({ status: 'idle' });
+  /** Delivered or saved for later: the thank-you view replaces the form. */
+  const done = submitState.status === 'success' || submitState.status === 'queued';
   // Image shown large (and drawn on) in the left pane; a new image takes over.
   const [active, setActive] = useState(Math.max(0, screenshots.length - 1));
   const shotCount = useRef(screenshots.length);
@@ -54,7 +61,7 @@ export function FeedbackModal() {
   );
 
   // Images from other sources: paste, drag & drop, or file picker.
-  const acceptsImages = config.screenshot && submitState.status !== 'success';
+  const acceptsImages = config.screenshot && !done;
   const fileInputRef = useRef<HTMLInputElement>(null);
   const [dragActive, setDragActive] = useState(false);
   const [imageRejected, setImageRejected] = useState(false);
@@ -89,7 +96,7 @@ export function FeedbackModal() {
       if (images.length === 0) return;
       // Office apps put a picture of copied text on the clipboard too:
       // in a text field the text wins.
-      const t = e.target;
+      const t = e.composedPath()[0];
       const inTextField = t instanceof HTMLInputElement || t instanceof HTMLTextAreaElement;
       if (inTextField && data.getData('text/plain')) return;
       e.preventDefault();
@@ -171,7 +178,7 @@ export function FeedbackModal() {
     ].filter(Boolean);
     const fullDescription = [description, metaLines.join('\n')].filter(Boolean).join('\n\n');
 
-    const payload = buildPayload({
+    const built = buildPayload({
       type: draftType,
       title: draftTitle.trim(),
       description: fullDescription,
@@ -181,9 +188,23 @@ export function FeedbackModal() {
       projectId: config.projectId,
       user: mergedUser,
       custom: mergedCustom,
+      ...(includeDiagnostics && { diagnostics }),
     });
 
+    let sending: WebhookPayload | null = null;
+    const canQueue = config.offlineQueue && isQueueSupported();
     try {
+      const payload = config.beforeSend ? await config.beforeSend(built) : built;
+      // Dropped by beforeSend: from the submitter's view the feedback is done.
+      if (!payload) {
+        setSubmitState({ status: 'success', result: {} });
+        return;
+      }
+      sending = payload;
+      // Known offline: queue right away instead of waiting out the retries.
+      if (canQueue && typeof navigator !== 'undefined' && navigator.onLine === false) {
+        throw new TypeError('offline');
+      }
       const result = await submitWithRetry(
         payload,
         config.webhookUrl,
@@ -194,6 +215,15 @@ export function FeedbackModal() {
       setSubmitState({ status: 'success', result });
       config.onSuccess?.(result);
     } catch (err) {
+      if (sending && canQueue && isTransientFailure(err)) {
+        try {
+          await enqueueFeedback(config.webhookUrl, sending);
+          setSubmitState({ status: 'queued' });
+          return;
+        } catch (queueErr) {
+          console.warn('[feedback-widget] Could not queue feedback:', queueErr);
+        }
+      }
       const error = err instanceof Error ? err : new Error(String(err));
       setSubmitState({ status: 'error', error });
       config.onError?.(error);
@@ -205,6 +235,41 @@ export function FeedbackModal() {
     setSubmitState({ status: 'idle' });
   }
 
+  // Closing by ✕ or Escape asks first when it would throw away input.
+  const [confirmDiscard, setConfirmDiscard] = useState(false);
+  function requestClose() {
+    if (draftDirty && !done) setConfirmDiscard(true);
+    else handleClose();
+  }
+
+  // Keyboard: Escape closes, Tab stays inside the dialog.
+  const modalRef = useRef<HTMLDivElement>(null);
+  function onKeyDown(e: React.KeyboardEvent) {
+    if (e.key === 'Escape') {
+      e.stopPropagation();
+      if (confirmDiscard) setConfirmDiscard(false);
+      else requestClose();
+      return;
+    }
+    if (e.key !== 'Tab' || !modalRef.current) return;
+    const items = Array.from(
+      modalRef.current.querySelectorAll<HTMLElement>(
+        'button:not([disabled]), input:not([disabled]):not([hidden]), select:not([disabled]), textarea:not([disabled]), a[href], [tabindex]:not([tabindex="-1"])',
+      ),
+    );
+    const first = items[0];
+    const last = items[items.length - 1];
+    if (!first || !last) return;
+    const current = (modalRef.current.getRootNode() as Document | ShadowRoot).activeElement;
+    if (e.shiftKey && (current === first || !modalRef.current.contains(current))) {
+      e.preventDefault();
+      last.focus();
+    } else if (!e.shiftKey && (current === last || !modalRef.current.contains(current))) {
+      e.preventDefault();
+      first.focus();
+    }
+  }
+
   const styles = getStyles(config.colors, config.dark);
 
   return (
@@ -212,23 +277,27 @@ export function FeedbackModal() {
       style={styles.overlay}
       role="dialog"
       aria-modal="true"
-      aria-label="Feedback"
+      aria-labelledby="fw-heading"
       data-feedback-widget
       data-feedback-modal
+      onKeyDown={onKeyDown}
       {...dragProps}
     >
       <div
+        ref={modalRef}
         style={{
           ...styles.modal,
-          ...(config.screenshot && submitState.status !== 'success' ? styles.modalWide : {}),
+          ...(config.screenshot && !done ? styles.modalWide : {}),
           ...(dragActive ? styles.modalDragActive : {}),
         }}
       >
         {/* Header */}
         <div style={styles.header}>
-          <h2 style={styles.heading}>{m.form.heading}</h2>
+          <h2 id="fw-heading" style={styles.heading}>
+            {m.form.heading}
+          </h2>
           <button
-            onClick={handleClose}
+            onClick={requestClose}
             style={styles.closeBtn}
             aria-label={m.form.close}
             type="button"
@@ -237,9 +306,26 @@ export function FeedbackModal() {
           </button>
         </div>
 
-        {submitState.status === 'success' ? (
+        {confirmDiscard && (
+          <div style={styles.discardBar} role="alertdialog" aria-label={m.form.discardPrompt}>
+            <span style={{ flex: 1 }}>{m.form.discardPrompt}</span>
+            <button type="button" onClick={handleClose} style={styles.dangerBtn}>
+              {m.form.discard}
+            </button>
+            <button
+              type="button"
+              onClick={() => setConfirmDiscard(false)}
+              style={styles.secondaryBtn}
+              autoFocus
+            >
+              {m.form.keepEditing}
+            </button>
+          </div>
+        )}
+
+        {done ? (
           <SuccessView
-            result={submitState.result}
+            result={submitState.status === 'success' ? submitState.result : null}
             onClose={handleClose}
             styles={styles}
             messages={m}
@@ -310,13 +396,16 @@ export function FeedbackModal() {
                         key={i}
                         style={{ ...styles.thumbWrap, ...(i === active ? styles.thumbActive : {}) }}
                       >
-                        <img
-                          src={shot}
-                          alt={`Screenshot ${i + 1}`}
-                          style={styles.thumb}
+                        <button
+                          type="button"
                           onClick={() => setActive(i)}
+                          aria-label={format(m.form.showScreenshot, { index: i + 1 })}
+                          aria-pressed={i === active}
                           title={m.form.enlargeTitle}
-                        />
+                          style={styles.thumbBtn}
+                        >
+                          <img src={shot} alt="" style={styles.thumb} />
+                        </button>
                         <button
                           type="button"
                           onClick={() => removeScreenshotAt(i)}
@@ -403,6 +492,7 @@ export function FeedbackModal() {
                   placeholder={m.form.titlePlaceholder}
                   required
                   maxLength={200}
+                  autoFocus
                 />
               </div>
 
@@ -472,6 +562,27 @@ export function FeedbackModal() {
                 </div>
               )}
 
+              {diagnostics.length > 0 && (
+                <div style={styles.diagnostics}>
+                  <label style={styles.checkLabel}>
+                    <input
+                      type="checkbox"
+                      checked={includeDiagnostics}
+                      onChange={(e) => setIncludeDiagnostics(e.target.checked)}
+                    />
+                    {format(m.form.diagnostics, { count: diagnostics.length })}
+                  </label>
+                  <details>
+                    <summary style={styles.diagnosticsSummary}>{m.form.diagnosticsShow}</summary>
+                    <pre style={styles.diagnosticsList}>
+                      {diagnostics
+                        .map((d) => `${d.timestamp.slice(11, 19)} [${d.category}] ${d.message}`)
+                        .join('\n')}
+                    </pre>
+                  </details>
+                </div>
+              )}
+
               {/* Error */}
               {submitState.status === 'error' && (
                 <p style={styles.errorText} role="alert">
@@ -516,17 +627,27 @@ function SuccessView({
   styles,
   messages,
 }: {
-  result: WebhookResponse;
+  /** null: saved in the offline queue, not delivered yet. */
+  result: WebhookResponse | null;
   onClose: () => void;
   styles: ReturnType<typeof getStyles>;
   messages: Messages;
 }) {
   return (
-    <div style={styles.successView}>
-      <div style={styles.successIcon}>✓</div>
-      <h3 style={styles.successHeading}>{messages.success.heading}</h3>
-      <p style={styles.successText}>{result.message ?? messages.success.message}</p>
-      {result.ticketId && (
+    <div style={styles.successView} role="status">
+      <div
+        style={{ ...styles.successIcon, ...(result ? {} : { backgroundColor: '#f59e0b' }) }}
+        aria-hidden="true"
+      >
+        {result ? '✓' : '↻'}
+      </div>
+      <h3 style={styles.successHeading}>
+        {result ? messages.success.heading : messages.queued.heading}
+      </h3>
+      <p style={styles.successText}>
+        {result ? (result.message ?? messages.success.message) : messages.queued.message}
+      </p>
+      {result?.ticketId && (
         <p style={styles.ticketInfo}>
           {result.ticketUrl ? (
             <a
@@ -542,7 +663,7 @@ function SuccessView({
           )}
         </p>
       )}
-      <button onClick={onClose} style={styles.submitBtn} type="button">
+      <button onClick={onClose} style={styles.submitBtn} type="button" autoFocus>
         {messages.success.close}
       </button>
     </div>
@@ -661,8 +782,10 @@ function getStyles(c: FeedbackColors, isDark: boolean) {
       fontWeight: 500,
     },
     typeBtnActive: {
-      borderColor: primary,
-      backgroundColor: selected,
+      // Shorthands like typeBtn: removing a longhand on toggle-off would
+      // also wipe the colour set by the shorthand.
+      border: `1px solid ${primary}`,
+      background: selected,
       color: text,
     },
     urlBadge: {
@@ -736,6 +859,68 @@ function getStyles(c: FeedbackColors, isDark: boolean) {
       overflow: 'hidden',
       border: `1px solid ${border}`,
       backgroundColor: inputBg,
+    },
+    diagnostics: {
+      marginBottom: '16px',
+      fontSize: '13px',
+      color: mutedText,
+    },
+    checkLabel: {
+      display: 'flex',
+      alignItems: 'center',
+      gap: '8px',
+      color: text,
+      cursor: 'pointer',
+    },
+    diagnosticsSummary: {
+      cursor: 'pointer',
+      marginTop: '6px',
+      width: 'fit-content',
+    },
+    diagnosticsList: {
+      margin: '6px 0 0',
+      padding: '8px',
+      maxHeight: '160px',
+      overflow: 'auto',
+      borderRadius: '6px',
+      border: `1px solid ${border}`,
+      backgroundColor: inputBg,
+      fontSize: '11px',
+      lineHeight: 1.5,
+      whiteSpace: 'pre-wrap' as const,
+      wordBreak: 'break-word' as const,
+    },
+    thumbBtn: {
+      display: 'block',
+      width: '100%',
+      height: '100%',
+      padding: 0,
+      border: 'none',
+      background: 'none',
+      cursor: 'zoom-in',
+    },
+    discardBar: {
+      display: 'flex',
+      alignItems: 'center',
+      gap: '10px',
+      flexWrap: 'wrap' as const,
+      padding: '10px 12px',
+      marginBottom: '16px',
+      borderRadius: '8px',
+      border: `1px solid ${border}`,
+      backgroundColor: inputBg,
+      fontSize: '14px',
+      fontWeight: 500,
+    },
+    dangerBtn: {
+      padding: '10px 14px',
+      borderRadius: '8px',
+      border: 'none',
+      backgroundColor: '#dc2626',
+      color: '#fff',
+      fontWeight: 600,
+      fontSize: '14px',
+      cursor: 'pointer',
     },
     thumb: {
       width: '100%',

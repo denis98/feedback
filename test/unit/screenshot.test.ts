@@ -1,6 +1,8 @@
-import { describe, it, expect } from 'vitest';
+import { describe, it, test, expect } from 'vitest';
 import {
   applyScrollOffset,
+  collectMaskRects,
+  maskRectsInCrop,
   computeCropRect,
   fitWithin,
   markOffscreen,
@@ -149,5 +151,64 @@ describe('fitWithin', () => {
   it('never upscales and never returns 0', () => {
     expect(fitWithin(800, 600, 2560)).toEqual({ width: 800, height: 600 });
     expect(fitWithin(10000, 1, 100)).toEqual({ width: 100, height: 1 });
+  });
+});
+
+describe('maskRectsInCrop', () => {
+  test('maps viewport rects into crop pixels at device scale, rounding outwards', () => {
+    const crop = { sx: 100, sy: 50, sw: 400, sh: 300 };
+    expect(maskRectsInCrop([{ x: 60.4, y: 40.6, width: 10, height: 10 }], crop, 2, 2)).toEqual([
+      { x: 20, y: 31, width: 21, height: 21 },
+    ]);
+  });
+
+  test('clips to the crop and drops rects outside it', () => {
+    const crop = { sx: 0, sy: 0, sw: 100, sh: 100 };
+    expect(
+      maskRectsInCrop(
+        [
+          { x: 90, y: 90, width: 50, height: 50 },
+          { x: 200, y: 0, width: 10, height: 10 },
+        ],
+        crop,
+        1,
+        1,
+      ),
+    ).toEqual([{ x: 90, y: 90, width: 10, height: 10 }]);
+  });
+});
+
+describe('collectMaskRects', () => {
+  test('finds data-feedback-mask, password inputs and extra selectors', () => {
+    document.body.innerHTML = `
+      <div data-feedback-mask id="a"></div>
+      <input type="password" id="b" />
+      <span class="secret" id="c"></span>
+      <span id="d"></span>`;
+    const rect = { left: 1, top: 2, width: 3, height: 4, right: 4, bottom: 6 } as DOMRect;
+    for (const id of ['a', 'b', 'c', 'd'])
+      document.getElementById(id)!.getBoundingClientRect = () => rect;
+    expect(collectMaskRects()).toHaveLength(2);
+    expect(collectMaskRects(['.secret'])).toEqual([
+      { x: 1, y: 2, width: 3, height: 4 },
+      { x: 1, y: 2, width: 3, height: 4 },
+      { x: 1, y: 2, width: 3, height: 4 },
+    ]);
+    document.body.innerHTML = '';
+  });
+
+  test('covers content overflowing the masked box', () => {
+    document.body.innerHTML = '<div data-feedback-mask id="a">long text</div>';
+    document.getElementById('a')!.getBoundingClientRect = () =>
+      ({ left: 10, top: 10, right: 110, bottom: 30, width: 100, height: 20 }) as DOMRect;
+    const orig = Range.prototype.getBoundingClientRect;
+    Range.prototype.getBoundingClientRect = () =>
+      ({ left: 10, top: 15, right: 90, bottom: 80, width: 80, height: 65 }) as DOMRect;
+    try {
+      expect(collectMaskRects()).toEqual([{ x: 10, y: 10, width: 100, height: 70 }]);
+    } finally {
+      Range.prototype.getBoundingClientRect = orig;
+      document.body.innerHTML = '';
+    }
   });
 });

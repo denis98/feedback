@@ -2,6 +2,8 @@
 export { FeedbackProvider } from './components/FeedbackProvider.js';
 export { FeedbackZone } from './components/FeedbackZone.js';
 export { FeedbackWidget } from './components/FeedbackWidget.js';
+export { mountFeedbackWidget } from './mount.js';
+export type { FeedbackWidgetInstance } from './mount.js';
 
 // Hooks
 export { useFeedbackContext } from './context/FeedbackContext.js';
@@ -19,6 +21,7 @@ export {
 } from './utils/screenshot.js';
 export type { ScreenshotOptions } from './utils/screenshot.js';
 export { startAutoDiscovery } from './components/AutoDiscovery.js';
+export { getDiagnostics } from './utils/diagnostics.js';
 
 // i18n
 export { builtinMessages, resolveMessages, format } from './i18n.js';
@@ -45,4 +48,5 @@ export type {
   FeedbackContextValue,
   BuildPayloadInput,
   TriggerRenderProps,
+  DiagnosticEntry,
 } from './types.js';

@@ -31,6 +31,10 @@ export const formatters = {
       lines.push('', '### Custom Data', formatCustomData(payload.custom));
     }
 
+    if (payload.diagnostics?.length) {
+      lines.push('', '### Diagnostics', '```', ...diagnosticLines(payload), '```');
+    }
+
     return lines.join('\n').trim();
   },
 
@@ -55,6 +59,10 @@ export const formatters = {
       lines.push('', `User: ${u.name ?? ''} <${u.email ?? ''}> (${u.id ?? 'anonymous'})`);
     }
 
+    if (payload.diagnostics?.length) {
+      lines.push('', 'Diagnostics:', ...diagnosticLines(payload));
+    }
+
     return lines.join('\n').trim();
   },
 
@@ -74,6 +82,7 @@ export const formatters = {
     <tr><th>Viewport</th><td>${payload.context.viewport.width}x${payload.context.viewport.height}</td></tr>
     <tr><th>Locale</th><td>${escape(payload.context.locale)}</td></tr>
   </table>
+  ${payload.diagnostics?.length ? `<h3>Diagnostics</h3>\n  <pre>${escape(diagnosticLines(payload).join('\n'))}</pre>` : ''}
 </article>`.trim();
   },
 
@@ -113,4 +122,11 @@ function formatUserInfo(user: NonNullable<WebhookPayload['user']>): string {
 
 function formatCustomData(custom: Record<string, unknown>): string {
   return '```json\n' + JSON.stringify(custom, null, 2) + '\n```';
+}
+
+// `?.` above: payloads from before 0.6 have no diagnostics.
+function diagnosticLines(payload: WebhookPayload): string[] {
+  return (payload.diagnostics ?? []).map(
+    (d) => `${d.timestamp} [${d.level}] ${d.category}: ${d.message}`,
+  );
 }

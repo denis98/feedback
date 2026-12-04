@@ -47,7 +47,7 @@ async function fillAndSubmit(title: string, description?: string) {
 describe('submit flow (integration)', () => {
   test('submits payload and shows success state', async () => {
     render(
-      <FeedbackProvider webhookUrl={WEBHOOK_URL} projectId="test-project">
+      <FeedbackProvider shadowDom={false} webhookUrl={WEBHOOK_URL} projectId="test-project">
         <div>App</div>
       </FeedbackProvider>,
     );
@@ -72,6 +72,7 @@ describe('submit flow (integration)', () => {
     const user = userEvent.setup();
     render(
       <FeedbackProvider
+        shadowDom={false}
         webhookUrl={WEBHOOK_URL}
         selectionMode="none"
         types={[
@@ -104,7 +105,7 @@ describe('submit flow (integration)', () => {
 
   test('shows ticket ID in success view', async () => {
     render(
-      <FeedbackProvider webhookUrl={WEBHOOK_URL} projectId="test-project">
+      <FeedbackProvider shadowDom={false} webhookUrl={WEBHOOK_URL} projectId="test-project">
         <div>App</div>
       </FeedbackProvider>,
     );
@@ -119,7 +120,12 @@ describe('submit flow (integration)', () => {
   test('submits bug report with zone info', async () => {
     const user = userEvent.setup();
     render(
-      <FeedbackProvider webhookUrl={WEBHOOK_URL} projectId="test" selectionMode="zone">
+      <FeedbackProvider
+        shadowDom={false}
+        webhookUrl={WEBHOOK_URL}
+        projectId="test"
+        selectionMode="zone"
+      >
         <FeedbackZone id="nav" label="Navigation">
           <nav data-testid="nav-el">Menu</nav>
         </FeedbackZone>
@@ -143,6 +149,7 @@ describe('submit flow (integration)', () => {
 
     render(
       <FeedbackProvider
+        shadowDom={false}
         webhookUrl={WEBHOOK_URL}
         retry={{ maxRetries: 0, baseDelay: 0, maxDelay: 0, backoffFactor: 1 }}
       >
@@ -171,6 +178,7 @@ describe('submit flow (integration)', () => {
 
     render(
       <FeedbackProvider
+        shadowDom={false}
         webhookUrl={WEBHOOK_URL}
         retry={{ maxRetries: 3, baseDelay: 0, maxDelay: 0, backoffFactor: 1 }}
       >
@@ -190,7 +198,7 @@ describe('submit flow (integration)', () => {
   test('calls onSuccess callback', async () => {
     const onSuccess = vi.fn();
     render(
-      <FeedbackProvider webhookUrl={WEBHOOK_URL} onSuccess={onSuccess}>
+      <FeedbackProvider shadowDom={false} webhookUrl={WEBHOOK_URL} onSuccess={onSuccess}>
         <div>App</div>
       </FeedbackProvider>,
     );
@@ -207,6 +215,7 @@ describe('submit flow (integration)', () => {
     const onError = vi.fn();
     render(
       <FeedbackProvider
+        shadowDom={false}
         webhookUrl={WEBHOOK_URL}
         onError={onError}
         retry={{ maxRetries: 0, baseDelay: 0, maxDelay: 0, backoffFactor: 1 }}
@@ -223,6 +232,7 @@ describe('submit flow (integration)', () => {
   test('payload includes user info when configured', async () => {
     render(
       <FeedbackProvider
+        shadowDom={false}
         webhookUrl={WEBHOOK_URL}
         user={{ id: 'u123', email: 'anna@acme.com', name: 'Anna' }}
       >
@@ -244,6 +254,7 @@ describe('submit flow (integration)', () => {
   test('hidden fields are submitted but not rendered', async () => {
     render(
       <FeedbackProvider
+        shadowDom={false}
         webhookUrl={WEBHOOK_URL}
         fields={[
           {
@@ -276,6 +287,7 @@ describe('submit flow (integration)', () => {
   test('payload includes custom data', async () => {
     render(
       <FeedbackProvider
+        shadowDom={false}
         webhookUrl={WEBHOOK_URL}
         custom={{ environment: 'staging', sprint: 'S24-03' }}
       >
@@ -288,5 +300,74 @@ describe('submit flow (integration)', () => {
     await waitFor(() => expect(capturedPayloads).toHaveLength(1));
     expect(capturedPayloads[0]?.custom['environment']).toBe('staging');
     expect(capturedPayloads[0]?.custom['sprint']).toBe('S24-03');
+  });
+
+  test('diagnostics recorded before opening are attached and can be unticked', async () => {
+    const { unmount } = render(
+      <FeedbackProvider shadowDom={false} webhookUrl={WEBHOOK_URL}>
+        <div>App</div>
+      </FeedbackProvider>,
+    );
+    window.dispatchEvent(new ErrorEvent('error', { message: 'Boom' }));
+
+    await fillAndSubmit('With diagnostics');
+    await waitFor(() => expect(capturedPayloads).toHaveLength(1));
+    expect(capturedPayloads[0]?.diagnostics).toEqual([
+      expect.objectContaining({ category: 'error', level: 'error', message: 'Boom' }),
+    ]);
+    unmount();
+
+    // Second run: the submitter unticks "Attach technical details".
+    render(
+      <FeedbackProvider shadowDom={false} webhookUrl={WEBHOOK_URL}>
+        <div>App</div>
+      </FeedbackProvider>,
+    );
+    window.dispatchEvent(new ErrorEvent('error', { message: 'Boom 2' }));
+    const user = userEvent.setup();
+    await user.hover(screen.getByRole('button', { name: /open feedback/i }));
+    await user.click(await screen.findByRole('button', { name: /feedback: bug/i }));
+    await user.click(screen.getByRole('button', { name: /skip/i }));
+    await user.click(screen.getByLabelText(/attach technical details \(1\)/i));
+    await user.type(screen.getByLabelText(/title/i), 'Without diagnostics');
+    await user.click(screen.getByRole('button', { name: /submit/i }));
+    await waitFor(() => expect(capturedPayloads).toHaveLength(2));
+    expect(capturedPayloads[1]?.diagnostics).toEqual([]);
+  });
+
+  test('diagnostics={false} records nothing and shows no checkbox', async () => {
+    render(
+      <FeedbackProvider shadowDom={false} webhookUrl={WEBHOOK_URL} diagnostics={false}>
+        <div>App</div>
+      </FeedbackProvider>,
+    );
+    window.dispatchEvent(new ErrorEvent('error', { message: 'Boom' }));
+    await fillAndSubmit('No diagnostics');
+    await waitFor(() => expect(capturedPayloads).toHaveLength(1));
+    expect(capturedPayloads[0]?.diagnostics).toEqual([]);
+  });
+
+  test('beforeSend can change the payload or drop it', async () => {
+    const beforeSend = vi.fn((p: WebhookPayload) =>
+      p.title === 'drop' ? null : { ...p, title: `[edited] ${p.title}` },
+    );
+    const { unmount } = render(
+      <FeedbackProvider shadowDom={false} webhookUrl={WEBHOOK_URL} beforeSend={beforeSend}>
+        <div>App</div>
+      </FeedbackProvider>,
+    );
+    await fillAndSubmit('keep');
+    await waitFor(() => expect(capturedPayloads).toHaveLength(1));
+    expect(capturedPayloads[0]?.title).toBe('[edited] keep');
+    unmount();
+
+    render(
+      <FeedbackProvider shadowDom={false} webhookUrl={WEBHOOK_URL} beforeSend={beforeSend}>
+        <div>App</div>
+      </FeedbackProvider>,
+    );
+    await fillAndSubmit('drop');
+    await screen.findByText(/thank you/i);
+    expect(capturedPayloads).toHaveLength(1);
   });
 });

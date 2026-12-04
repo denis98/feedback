@@ -15,6 +15,28 @@ to [Semantic Versioning](https://semver.org/).
   `collectContact` and `locale`; `config.retry` is now the partial user input.
 
 ### Added
+- Redaction: a _Schwärzen_ tool in the image editor fills areas opaque black.
+  Elements with `data-feedback-mask`, password inputs and the new `mask`
+  selectors are blacked out automatically in every screenshot (box plus
+  overflowing content), in both capture modes.
+- Diagnostics: the last 50 console warnings/errors, uncaught errors, failed
+  requests and navigations are sent as `payload.diagnostics` (URLs without
+  query string). The form shows them with a checkbox to leave them out.
+  New props `diagnostics` (default `true`) and `beforeSend`; new exports
+  `getDiagnostics` and `DiagnosticEntry`.
+- Offline queue: undeliverable feedback (offline, network error, 5xx/429) is
+  stored in IndexedDB and sent when the browser is back online, the tab
+  becomes visible or the widget mounts again. New prop `offlineQueue`
+  (default `true`) and `queued` messages.
+- Keyboard and focus: Escape closes the dialog (asking first when input would
+  be lost, new `form.discard*` messages) and cancels selection; Tab is kept
+  inside the dialog; focus moves into the selection bar and the form and back
+  to the trigger afterwards. Thumbnails are buttons (`form.showScreenshot`).
+  Cancelling “Weiteres Bild” returns to the form instead of discarding it.
+  New context fields `cancelSelection` and `draftDirty`.
+- Shadow DOM: the widget renders in a shadow root by default (`shadowDom`).
+- Without React: `mountFeedbackWidget(options)` and a script-tag build
+  `dist/feedback-widget.global.js` (`FeedbackWidget.mount`, React bundled).
 - Custom feedback types: `types` accepts objects `{ id, label?, shortLabel?,
   icon? }` next to the built-in ids, e.g. `{ id: 'question', label: 'Frage' }`.
   The id is sent as `payload.type`; the formatters fall back to it as label.
@@ -29,6 +51,12 @@ to [Semantic Versioning](https://semver.org/).
   hochladen" link above the thumbnails is gone.
 
 ### Changed
+- The widget now lives in a shadow root: page CSS no longer reaches it, and
+  tests that query `document` for its elements need `shadowDom={false}`.
+- `WebhookPayload` has a new `diagnostics` array (empty when off).
+- Keyboard focus on the floating button moves into the type buttons instead
+  of getting lost when the button is swapped for them.
+
 - Emojis are gone from the widget UI (trigger, selection bar, form, annotator,
   type buttons). Type icons are opt-in via `icon`.
 - The feedback dialog (with screenshots enabled) is now wide: the selected
@@ -51,6 +79,8 @@ to [Semantic Versioning](https://semver.org/).
 
 ### Fixed
 - The feedback dialog now follows `theme="auto"` (it stayed light before).
+- Active tool and type buttons kept a broken background after being
+  deselected (shorthand/longhand style mix).
 - The "capturing…" bar no longer ends up in the screenshot.
 - DOM-render screenshot fallback (Safari/Firefox, or Screen Capture denied) now
   keeps the scroll offsets of nested scroll containers and the document, so the

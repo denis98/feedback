@@ -55,6 +55,16 @@ export interface Messages {
     remove: string;
     /** `{index}` = 1-based screenshot number. */
     removeScreenshot: string;
+    /** `{index}` = 1-based screenshot number. */
+    showScreenshot: string;
+    /** Checkbox to attach recorded diagnostics. `{count}` = number of entries. */
+    diagnostics: string;
+    /** Toggle that lists the recorded diagnostics. */
+    diagnosticsShow: string;
+    /** Asked when closing would discard entered text or images. */
+    discardPrompt: string;
+    discard: string;
+    keepEditing: string;
     title: string;
     titlePlaceholder: string;
     description: string;
@@ -77,12 +87,16 @@ export interface Messages {
     emailLabel: string;
   };
   success: { heading: string; message: string; close: string };
+  /** Shown when the feedback was saved for sending later (offline). */
+  queued: { heading: string; message: string };
   annotator: {
     title: string;
     pen: string;
     penTitle: string;
     rect: string;
     rectTitle: string;
+    redact: string;
+    redactTitle: string;
     /** `{color}` = the colour value. */
     color: string;
     undo: string;
@@ -132,6 +146,12 @@ const en: Messages = {
     enlargeTitle: 'Show this image',
     remove: 'Remove',
     removeScreenshot: 'Remove screenshot {index}',
+    showScreenshot: 'Show screenshot {index}',
+    diagnostics: 'Attach technical details ({count})',
+    diagnosticsShow: 'Show details',
+    discardPrompt: 'Discard this feedback?',
+    discard: 'Discard',
+    keepEditing: 'Keep editing',
     title: 'Title',
     titlePlaceholder: 'Brief summary',
     description: 'Description',
@@ -152,12 +172,19 @@ const en: Messages = {
     message: 'Your feedback has been received.',
     close: 'Close',
   },
+  queued: {
+    heading: 'Saved',
+    message:
+      'You seem to be offline. Your feedback will be sent automatically once the connection is back.',
+  },
   annotator: {
     title: 'Edit screenshot',
     pen: 'Pen',
     penTitle: 'Freehand draw',
     rect: '▭ Box',
     rectTitle: 'Mark rectangle',
+    redact: '■ Redact',
+    redactTitle: 'Black out sensitive content',
     color: 'Color {color}',
     undo: '↶ Undo',
     undoTitle: 'Undo',
@@ -203,6 +230,12 @@ const de: Messages = {
     enlargeTitle: 'Dieses Bild anzeigen',
     remove: 'Entfernen',
     removeScreenshot: 'Screenshot {index} entfernen',
+    showScreenshot: 'Screenshot {index} anzeigen',
+    diagnostics: 'Technische Details anhängen ({count})',
+    diagnosticsShow: 'Details anzeigen',
+    discardPrompt: 'Dieses Feedback verwerfen?',
+    discard: 'Verwerfen',
+    keepEditing: 'Weiter bearbeiten',
     title: 'Titel',
     titlePlaceholder: 'Kurze Zusammenfassung',
     description: 'Beschreibung',
@@ -223,12 +256,19 @@ const de: Messages = {
     message: 'Dein Feedback ist eingegangen.',
     close: 'Schließen',
   },
+  queued: {
+    heading: 'Gespeichert',
+    message:
+      'Du scheinst offline zu sein. Dein Feedback wird automatisch gesendet, sobald die Verbindung wieder steht.',
+  },
   annotator: {
     title: 'Screenshot bearbeiten',
     pen: 'Stift',
     penTitle: 'Freihand zeichnen',
     rect: '▭ Rahmen',
     rectTitle: 'Rechteck markieren',
+    redact: '■ Schwärzen',
+    redactTitle: 'Vertrauliche Inhalte schwärzen',
     color: 'Farbe {color}',
     undo: '↶ Zurück',
     undoTitle: 'Rückgängig',

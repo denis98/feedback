@@ -12,7 +12,7 @@ function TestConsumer() {
 describe('FeedbackProvider', () => {
   test('renders children', () => {
     render(
-      <FeedbackProvider webhookUrl="http://test/webhook">
+      <FeedbackProvider shadowDom={false} webhookUrl="http://test/webhook">
         <div data-testid="child">Hello</div>
       </FeedbackProvider>,
     );
@@ -21,7 +21,7 @@ describe('FeedbackProvider', () => {
 
   test('renders floating feedback button', () => {
     render(
-      <FeedbackProvider webhookUrl="http://test/webhook">
+      <FeedbackProvider shadowDom={false} webhookUrl="http://test/webhook">
         <div />
       </FeedbackProvider>,
     );
@@ -30,7 +30,7 @@ describe('FeedbackProvider', () => {
 
   test('provides config via context', () => {
     render(
-      <FeedbackProvider webhookUrl="http://test/webhook" projectId="my-project">
+      <FeedbackProvider shadowDom={false} webhookUrl="http://test/webhook" projectId="my-project">
         <TestConsumer />
       </FeedbackProvider>,
     );
@@ -39,7 +39,7 @@ describe('FeedbackProvider', () => {
 
   test('defaults projectId to "default"', () => {
     render(
-      <FeedbackProvider webhookUrl="http://test/webhook">
+      <FeedbackProvider shadowDom={false} webhookUrl="http://test/webhook">
         <TestConsumer />
       </FeedbackProvider>,
     );

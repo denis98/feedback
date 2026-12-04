@@ -10,6 +10,7 @@ import type {
   WidgetPhase,
 } from '../types.js';
 import { FeedbackWidget } from './FeedbackWidget.js';
+import { ShadowHost } from './ShadowHost.js';
 import { startAutoDiscovery } from './AutoDiscovery.js';
 import {
   captureScreenshot,
@@ -17,6 +18,10 @@ import {
   resolveTargetElement,
 } from '../utils/screenshot.js';
 import { resolveMessages } from '../i18n.js';
+import { getDiagnostics, startDiagnostics } from '../utils/diagnostics.js';
+import { flushQueue, isQueueSupported } from '../utils/offline-queue.js';
+import { submitWithRetry } from '../utils/retry.js';
+import type { DiagnosticEntry } from '../utils/diagnostics.js';
 import { isDarkTheme, resolveColors } from '../theme.js';
 import type { FeedbackType, FeedbackTypeOption, ClipRect, FeedbackField } from '../types.js';
 
@@ -36,6 +41,7 @@ export function FeedbackProvider({
   autoDiscovery = true,
   screenshot = false,
   screenshotCursor = false,
+  mask,
   collectContact = false,
   fields = [],
   position = 'bottom-right',
@@ -49,6 +55,10 @@ export function FeedbackProvider({
   onSuccess,
   onError,
   secret,
+  diagnostics = true,
+  offlineQueue = true,
+  shadowDom = true,
+  beforeSend,
   trigger,
 }: FeedbackProviderProps) {
   const [zones, setZones] = useState<Map<string, ZoneRegistration>>(new Map());
@@ -66,6 +76,38 @@ export function FeedbackProvider({
   // URL of the page the feedback is about, captured when the widget opens so it
   // survives SPA navigation between opening and submitting.
   const [pageUrl, setPageUrl] = useState('');
+  // Diagnostics: recorded while mounted, snapshotted when the widget opens.
+  useEffect(() => (diagnostics ? startDiagnostics() : undefined), [diagnostics]);
+  const [diagnosticsSnapshot, setDiagnosticsSnapshot] = useState<DiagnosticEntry[]>([]);
+  const beginSession = useCallback(() => {
+    if (typeof window !== 'undefined') setPageUrl(window.location.href);
+    setDiagnosticsSnapshot(diagnostics ? getDiagnostics() : []);
+  }, [diagnostics]);
+
+  // Offline queue: deliver what an earlier session could not send.
+  const callbacks = useRef({ onSuccess, onError });
+  callbacks.current = { onSuccess, onError };
+  useEffect(() => {
+    if (!offlineQueue || !isQueueSupported()) return;
+    const flush = () => {
+      if (document.visibilityState === 'hidden') return;
+      flushQueue(
+        webhookUrl,
+        (p) => submitWithRetry(p, webhookUrl, { maxRetries: 0 }, undefined, secret),
+        (r) => callbacks.current.onSuccess?.(r),
+        (e) => callbacks.current.onError?.(e),
+      ).catch((err: unknown) => console.warn('[feedback-widget] Offline queue failed:', err));
+    };
+    flush();
+    // Back online, or back to the tab (covers a server that was down).
+    window.addEventListener('online', flush);
+    document.addEventListener('visibilitychange', flush);
+    return () => {
+      window.removeEventListener('online', flush);
+      document.removeEventListener('visibilitychange', flush);
+    };
+  }, [offlineQueue, webhookUrl, secret]);
+
   // Opt-in Screen Capture (one permission prompt per feedback session).
   const [pixelPerfect, setPixelPerfect] = useState(false);
   useEffect(() => releaseScreenCapture, []);
@@ -161,6 +203,7 @@ export function FeedbackProvider({
           ...(targetEl !== undefined && { targetEl }),
           cursor: screenshotCursor,
           pixelPerfect,
+          ...(mask && { mask }),
         });
         setScreenshots((prev) => [...prev, data]);
       } catch (err) {
@@ -168,13 +211,13 @@ export function FeedbackProvider({
       }
       setPhase('form');
     },
-    [selectedZone, screenshot, screenshotCursor, pixelPerfect],
+    [selectedZone, screenshot, screenshotCursor, pixelPerfect, mask],
   );
 
   const openWidget = useCallback(() => {
-    // Capture the page URL at the start of the feedback session, before any
-    // SPA navigation can change window.location.
-    if (typeof window !== 'undefined') setPageUrl(window.location.href);
+    // Capture the page URL (and diagnostics) at the start of the feedback
+    // session, before any SPA navigation can change window.location.
+    beginSession();
     // Skip selection phase when there's nothing to select.
     if (selectionMode === 'none') {
       void confirmSelection(null);
@@ -182,7 +225,7 @@ export function FeedbackProvider({
       setSelectedZone(null);
       setPhase('selecting');
     }
-  }, [selectionMode, confirmSelection]);
+  }, [selectionMode, confirmSelection, beginSession]);
 
   // "Weiteres Bild": keep the draft + collected screenshots, go capture another.
   const addAnotherScreenshot = useCallback(() => {
@@ -196,10 +239,10 @@ export function FeedbackProvider({
 
   // Open the form straight away, no screenshot captured.
   const skipSelection = useCallback(() => {
-    if (typeof window !== 'undefined') setPageUrl(window.location.href);
+    beginSession();
     setSelectedZone(null);
     setPhase('form');
-  }, []);
+  }, [beginSession]);
 
   const updateScreenshotAt = useCallback((index: number, dataUrl: string) => {
     setScreenshots((prev) => prev.map((s, i) => (i === index ? dataUrl : s)));
@@ -223,6 +266,17 @@ export function FeedbackProvider({
     setDraftType(firstType);
     setScreenshots([]);
   }, [firstType, initialFieldValues]);
+
+  const draftDirty =
+    !!draftTitle.trim() ||
+    !!draftDescription.trim() ||
+    screenshots.length > 0 ||
+    resolvedFields.some((f) => !f.hidden && (fieldValues[f.name] ?? '') !== (f.defaultValue ?? ''));
+
+  const cancelSelection = useCallback(() => {
+    if (draftDirty) setPhase('form');
+    else closeWidget();
+  }, [draftDirty, closeWidget]);
 
   const resolvedMessages = useMemo(() => resolveMessages(locale, messages), [locale, messages]);
   const dark = isDarkTheme(theme);
@@ -268,6 +322,8 @@ export function FeedbackProvider({
       onSuccess,
       onError,
       secret,
+      beforeSend,
+      offlineQueue,
     }),
     [
       webhookUrl,
@@ -289,6 +345,8 @@ export function FeedbackProvider({
       onSuccess,
       onError,
       secret,
+      beforeSend,
+      offlineQueue,
     ],
   );
 
@@ -304,6 +362,8 @@ export function FeedbackProvider({
       addAnotherScreenshot,
       skipSelection,
       closeWidget,
+      cancelSelection,
+      draftDirty,
       selectedZone,
       setSelectedZone,
       pageUrl,
@@ -321,6 +381,7 @@ export function FeedbackProvider({
       updateScreenshotAt,
       removeScreenshotAt,
       addScreenshot,
+      diagnostics: diagnosticsSnapshot,
     }),
     [
       config,
@@ -333,6 +394,8 @@ export function FeedbackProvider({
       addAnotherScreenshot,
       skipSelection,
       closeWidget,
+      cancelSelection,
+      draftDirty,
       selectedZone,
       pageUrl,
       pixelPerfect,
@@ -345,13 +408,16 @@ export function FeedbackProvider({
       updateScreenshotAt,
       removeScreenshotAt,
       addScreenshot,
+      diagnosticsSnapshot,
     ],
   );
+
+  const widget = <FeedbackWidget {...(trigger !== undefined && { trigger })} />;
 
   return (
     <FeedbackCtx.Provider value={value}>
       {children}
-      <FeedbackWidget {...(trigger !== undefined && { trigger })} />
+      {shadowDom ? <ShadowHost>{widget}</ShadowHost> : widget}
     </FeedbackCtx.Provider>
   );
 }

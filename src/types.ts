@@ -1,5 +1,8 @@
 import type { ReactNode } from 'react';
 import type { DeepPartial, Messages } from './i18n.js';
+import type { DiagnosticEntry } from './utils/diagnostics.js';
+
+export type { DiagnosticEntry };
 
 /** Built-in types, or any id of your own (see FeedbackTypeOption). */
 // `string & {}` keeps editor autocompletion for the built-in ids.
@@ -110,6 +113,12 @@ export interface WebhookPayload {
   /** All attached screenshots (base64 PNG data URLs). */
   screenshots: string[];
   custom: Record<string, unknown>;
+  /**
+   * What happened before the feedback was opened (console warnings/errors,
+   * uncaught errors, failed requests, navigations), oldest first. Empty when
+   * `diagnostics` is off or the submitter unticked it.
+   */
+  diagnostics: DiagnosticEntry[];
 }
 
 export interface WebhookResponse {
@@ -151,6 +160,11 @@ export interface FeedbackProviderConfig {
   screenshot?: boolean;
   /** Include mouse cursor in screenshot. Default: false. Only affects Screen Capture API. */
   screenshotCursor?: boolean;
+  /**
+   * CSS selectors of elements to black out in every screenshot, in addition
+   * to `[data-feedback-mask]` and password inputs (always masked).
+   */
+  mask?: string[];
   /**
    * Show optional name + email fields in the form so anonymous submitters can
    * leave contact details (to be thanked / followed up by email). Prefilled
@@ -197,6 +211,31 @@ export interface FeedbackProviderConfig {
    * regardless (in `context.url` and appended to the description). Default: true.
    */
   showUrl?: boolean;
+  /**
+   * Record console warnings/errors, uncaught errors, failed requests and
+   * navigations (last 50, URLs without query string) and attach them to the
+   * feedback. The submitter sees them and can untick them. Default: true.
+   */
+  diagnostics?: boolean;
+  /**
+   * Keep feedback that cannot be delivered (offline, network error, 5xx/429
+   * after retries) in IndexedDB and send it when the browser is back online
+   * or the widget loads again. `onSuccess` fires on that later delivery. Set
+   * `false` to show an error instead (e.g. on shared computers). Default: true.
+   */
+  offlineQueue?: boolean;
+  /**
+   * Render the widget in a shadow root so the page's CSS cannot restyle it.
+   * Set `false` to render into the page DOM (e.g. to style it yourself, or
+   * for tests that query `document`). Default: true.
+   */
+  shadowDom?: boolean;
+  /**
+   * Last chance to change or drop the payload before it is sent (e.g. to
+   * strip data). Return `null` to drop it; the submitter still sees the
+   * thank-you view. Errors thrown here are shown like delivery errors.
+   */
+  beforeSend?: (payload: WebhookPayload) => WebhookPayload | null | Promise<WebhookPayload | null>;
   onSuccess?: (result: WebhookResponse) => void;
   onError?: (error: Error) => void;
   secret?: string;
@@ -232,6 +271,8 @@ export interface ResolvedConfig {
   onSuccess?: ((result: WebhookResponse) => void) | undefined;
   onError?: ((error: Error) => void) | undefined;
   secret?: string | undefined;
+  beforeSend?: FeedbackProviderConfig['beforeSend'];
+  offlineQueue: boolean;
 }
 
 export interface FeedbackContextValue {
@@ -254,6 +295,13 @@ export interface FeedbackContextValue {
   skipSelection: () => void;
   /** Close and reset everything */
   closeWidget: () => void;
+  /**
+   * Leave selection without capturing: back to the form when a draft exists
+   * (e.g. after "add image"), otherwise close.
+   */
+  cancelSelection: () => void;
+  /** The draft holds input or images that closing would discard. */
+  draftDirty: boolean;
   selectedZone: ZoneInfo | null;
   setSelectedZone: (zone: ZoneInfo | null) => void;
   /**
@@ -284,6 +332,8 @@ export interface FeedbackContextValue {
   removeScreenshotAt: (index: number) => void;
   /** Append an image (e.g. pasted from the clipboard) as a screenshot. */
   addScreenshot: (dataUrl: string) => void;
+  /** Diagnostics recorded up to the moment the widget opened. */
+  diagnostics: DiagnosticEntry[];
 }
 
 export interface BuildPayloadInput {
@@ -296,6 +346,7 @@ export interface BuildPayloadInput {
   projectId: string;
   user: UserInfo | null;
   custom: Record<string, unknown>;
+  diagnostics?: DiagnosticEntry[];
   /**
    * URL of the page the feedback is about. Captured when the widget opens so it
    * survives SPA navigation between opening and submitting. Falls back to

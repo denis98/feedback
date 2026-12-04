@@ -8,7 +8,7 @@ import { FeedbackZone } from '../../src/components/FeedbackZone.js';
 describe('FeedbackZone', () => {
   test('renders children', () => {
     render(
-      <FeedbackProvider webhookUrl="http://test/webhook">
+      <FeedbackProvider shadowDom={false} webhookUrl="http://test/webhook">
         <FeedbackZone id="test-zone" label="Test Zone">
           <p data-testid="child">Zone Content</p>
         </FeedbackZone>
@@ -19,7 +19,7 @@ describe('FeedbackZone', () => {
 
   test('sets data-feedback-zone attribute', () => {
     render(
-      <FeedbackProvider webhookUrl="http://test/webhook">
+      <FeedbackProvider shadowDom={false} webhookUrl="http://test/webhook">
         <FeedbackZone id="nav" label="Navigation">
           <nav>Menu</nav>
         </FeedbackZone>
@@ -31,7 +31,7 @@ describe('FeedbackZone', () => {
   test('shows zone badge when zone is selected via click in zone mode', async () => {
     const user = userEvent.setup();
     render(
-      <FeedbackProvider webhookUrl="http://test/webhook" selectionMode="zone">
+      <FeedbackProvider shadowDom={false} webhookUrl="http://test/webhook" selectionMode="zone">
         <FeedbackZone id="header" label="Header Area">
           <header data-testid="header-el">Header</header>
         </FeedbackZone>

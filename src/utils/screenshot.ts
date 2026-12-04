@@ -17,6 +17,7 @@
  */
 
 import { domToPng } from 'modern-screenshot';
+import type { ClipRect } from '../types.js';
 
 export interface ScreenshotOptions {
   /** Capture a specific element instead of the full viewport. */
@@ -30,6 +31,11 @@ export interface ScreenshotOptions {
   cursor?: boolean;
   /** Use the Screen Capture API (permission prompt) instead of the DOM render. */
   pixelPerfect?: boolean;
+  /**
+   * Extra CSS selectors whose elements are blacked out in the image, on top of
+   * `[data-feedback-mask]` and password inputs.
+   */
+  mask?: string[];
 }
 
 /** A rectangle in device pixels of a captured frame. */
@@ -136,6 +142,93 @@ export function computeCropRect(
   const sh = Math.max(1, Math.min(frameH - sy, Math.round((bottom - top) * scaleY)));
 
   return { sx, sy, sw, sh };
+}
+
+// ── Masking (sensitive elements are blacked out in every capture) ─────────────
+
+/** Always masked: opt-in attribute and password inputs. */
+export const DEFAULT_MASK_SELECTOR = '[data-feedback-mask], input[type="password"]';
+
+/**
+ * Viewport rects (CSS px) of the elements matching the mask selectors. Each
+ * covers the element's box and its content, so text or children overflowing
+ * the box are masked too.
+ */
+export function collectMaskRects(extra: string[] = []): ClipRect[] {
+  const selector = [DEFAULT_MASK_SELECTOR, ...extra].join(', ');
+  const out: ClipRect[] = [];
+  document.querySelectorAll(selector).forEach((el) => {
+    if (el.closest(WIDGET_SELECTOR)) return;
+    const box = el.getBoundingClientRect();
+    const range = document.createRange();
+    range.selectNodeContents(el);
+    const content = range.getBoundingClientRect?.();
+    let { left, top, right, bottom } = box;
+    if (content && (content.width > 0 || content.height > 0)) {
+      left = Math.min(left, content.left);
+      top = Math.min(top, content.top);
+      right = Math.max(right, content.right);
+      bottom = Math.max(bottom, content.bottom);
+    }
+    if (right > left && bottom > top) {
+      out.push({ x: left, y: top, width: right - left, height: bottom - top });
+    }
+  });
+  return out;
+}
+
+/**
+ * Maps viewport mask rects (CSS px) into the pixel space of a crop taken from
+ * a frame scaled by `scaleX`/`scaleY`. Rects outside the crop are dropped.
+ */
+export function maskRectsInCrop(
+  rects: ClipRect[],
+  crop: CropRect,
+  scaleX: number,
+  scaleY: number,
+): ClipRect[] {
+  const out: ClipRect[] = [];
+  for (const r of rects) {
+    // Rounded outwards: a masked pixel row too many beats one too few.
+    const x1 = Math.max(0, Math.floor(r.x * scaleX) - crop.sx);
+    const y1 = Math.max(0, Math.floor(r.y * scaleY) - crop.sy);
+    const x2 = Math.min(crop.sw, Math.ceil((r.x + r.width) * scaleX) - crop.sx);
+    const y2 = Math.min(crop.sh, Math.ceil((r.y + r.height) * scaleY) - crop.sy);
+    if (x2 > x1 && y2 > y1) out.push({ x: x1, y: y1, width: x2 - x1, height: y2 - y1 });
+  }
+  return out;
+}
+
+/**
+ * Draws `crop` of `source` (a frame of the viewport) onto a new canvas and
+ * blacks out the mask rects. Returns a PNG data URL.
+ */
+function renderCrop(
+  source: CanvasImageSource,
+  frameW: number,
+  frameH: number,
+  clip: ClipRect | undefined,
+  masks: ClipRect[],
+): string {
+  const vw = window.innerWidth;
+  const vh = window.innerHeight;
+  const crop: CropRect = clip
+    ? computeCropRect(frameW, frameH, vw, vh, clip)
+    : { sx: 0, sy: 0, sw: frameW, sh: frameH };
+  const canvas = document.createElement('canvas');
+  canvas.width = crop.sw;
+  canvas.height = crop.sh;
+  const ctx = canvas.getContext('2d');
+  // No canvas → no way to mask: fail rather than leak masked content.
+  if (!ctx) throw new Error('No 2d context');
+  ctx.drawImage(source, crop.sx, crop.sy, crop.sw, crop.sh, 0, 0, crop.sw, crop.sh);
+  ctx.fillStyle = '#000';
+  const scaleX = vw > 0 ? frameW / vw : 1;
+  const scaleY = vh > 0 ? frameH / vh : 1;
+  for (const m of maskRectsInCrop(masks, crop, scaleX, scaleY)) {
+    ctx.fillRect(m.x, m.y, m.width, m.height);
+  }
+  return canvas.toDataURL('image/png');
 }
 
 // ── Scroll offsets (modern-screenshot clones the DOM and loses them) ──────────
@@ -363,7 +456,8 @@ async function getCaptureTrack(cursor: boolean): Promise<MediaStreamTrack> {
 
 async function captureViaScreenCaptureAPI(
   cursor: boolean,
-  clip?: { x: number; y: number; width: number; height: number },
+  clip: ClipRect | undefined,
+  masks: ClipRect[],
 ): Promise<string> {
   const track = await getCaptureTrack(cursor);
 
@@ -381,18 +475,7 @@ async function captureViaScreenCaptureAPI(
       restoreWidgets(hidden);
     }
 
-    const crop: CropRect = clip
-      ? computeCropRect(bitmap.width, bitmap.height, window.innerWidth, window.innerHeight, clip)
-      : { sx: 0, sy: 0, sw: bitmap.width, sh: bitmap.height };
-
-    const canvas = document.createElement('canvas');
-    canvas.width = crop.sw;
-    canvas.height = crop.sh;
-    const ctx = canvas.getContext('2d');
-    if (!ctx) throw new Error('No 2d context');
-    ctx.drawImage(bitmap, crop.sx, crop.sy, crop.sw, crop.sh, 0, 0, crop.sw, crop.sh);
-
-    return canvas.toDataURL('image/png');
+    return renderCrop(bitmap, bitmap.width, bitmap.height, clip, masks);
   } catch (err) {
     releaseScreenCapture();
     throw err;
@@ -463,24 +546,19 @@ export async function blobToPngDataUrl(blob: Blob, maxEdge = MAX_IMAGE_EDGE): Pr
   }
 }
 
-/** Crops a PNG data URL to a viewport-relative CSS rectangle. */
+/** Crops a full-viewport PNG data URL and blacks out the masks. */
 async function cropDataUrl(
   dataUrl: string,
-  clip: { x: number; y: number; width: number; height: number },
+  clip: ClipRect | undefined,
+  masks: ClipRect[],
 ): Promise<string> {
+  if (!clip && masks.length === 0) return dataUrl;
   const img = await loadImage(dataUrl);
-  const crop = computeCropRect(img.width, img.height, window.innerWidth, window.innerHeight, clip);
-  const canvas = document.createElement('canvas');
-  canvas.width = crop.sw;
-  canvas.height = crop.sh;
-  const ctx = canvas.getContext('2d');
-  if (!ctx) return dataUrl;
-  ctx.drawImage(img, crop.sx, crop.sy, crop.sw, crop.sh, 0, 0, crop.sw, crop.sh);
-  return canvas.toDataURL('image/png');
+  return renderCrop(img, img.width, img.height, clip, masks);
 }
 
 export async function captureScreenshot(options: ScreenshotOptions = {}): Promise<string> {
-  const { targetEl, cursor = false, pixelPerfect = false } = options;
+  const { targetEl, cursor = false, pixelPerfect = false, mask = [] } = options;
   // Let the UI state that triggered the capture (e.g. the "capturing…" bar)
   // render first, so hideWidgets() catches it. Well within user activation.
   await waitForRepaint();
@@ -494,10 +572,13 @@ export async function captureScreenshot(options: ScreenshotOptions = {}): Promis
     clip = { x: rect.left, y: rect.top, width: rect.width, height: rect.height };
   }
 
+  // Measured after any scrolling above; the capture itself does not scroll.
+  const masks = collectMaskRects(mask);
+
   // Opt-in: pixel-perfect capture of the tab, cropped to the selection.
   if (pixelPerfect && isScreenCaptureSupported()) {
     try {
-      return await captureViaScreenCaptureAPI(cursor, clip);
+      return await captureViaScreenCaptureAPI(cursor, clip, masks);
     } catch (err) {
       if (!isUserAbort(err)) {
         console.warn(
@@ -511,5 +592,5 @@ export async function captureScreenshot(options: ScreenshotOptions = {}): Promis
 
   // Default: re-render the DOM (no permission needed).
   const full = await captureViaModernScreenshot(cursor);
-  return clip ? cropDataUrl(full, clip) : full;
+  return cropDataUrl(full, clip, masks);
 }

@@ -19,6 +19,18 @@ Types, fields, texts and colours are configurable.
   for an exact image (one prompt per feedback, not per image).
 - ✏️ **Draw on the image** — the dialog shows the screenshot large, with pen,
   rectangle, colours, undo and clear; inputs sit to the right.
+- 🕶 **Redaction** — a _Schwärzen_ tool blacks out areas for good, and
+  elements marked `data-feedback-mask` (plus password inputs) are blacked out
+  automatically in every screenshot.
+- 🩺 **Diagnostics** — console warnings/errors, uncaught errors, failed
+  requests and navigations before the feedback are attached; the submitter sees
+  them and can untick them. `beforeSend` filters the payload.
+- 📴 **Offline queue** — feedback that cannot be delivered is kept in
+  IndexedDB and sent once the connection is back.
+- ⌨️ **Keyboard and screen readers** — Escape, focus trap, focus moves into the
+  widget and back to where it came from.
+- 🧱 **Isolated** — rendered in a shadow root, so the page's CSS can't break it;
+  usable without React via `mountFeedbackWidget` or a `<script>` tag.
 - 🗂 **Multiple screenshots** per submission; add more via “Weiteres Bild”,
   even after navigating to another page, or add images from other tools:
   dropzone, paste (Ctrl+V / ⌘V) or file picker.
@@ -62,6 +74,31 @@ The provider renders a floating trigger button and the feedback modal. Pass a
 custom `trigger` render-prop to replace the button, or `trigger={null}` to drive
 the widget yourself via `useFeedbackContext()`.
 
+### Without React
+
+Apps without React (Vue, Angular, server-rendered pages) mount the widget with
+one call; zones come from `data-feedback-zone` attributes:
+
+```js
+import { mountFeedbackWidget } from '@denis98/feedback-widget'; // needs react + react-dom installed
+
+const widget = mountFeedbackWidget({ webhookUrl: '/api/feedback', screenshot: true });
+document.querySelector('#help').addEventListener('click', () => widget.open());
+widget.update({ user: { id: '42', email: 'a@b.c' } }); // e.g. after login
+widget.destroy();
+```
+
+Or with a `<script>` tag, React included (~75 KB gzipped):
+
+```html
+<script src="https://unpkg.com/@denis98/feedback-widget/dist/feedback-widget.global.js"></script>
+<script>
+  FeedbackWidget.mount({ webhookUrl: '/api/feedback', screenshot: true, locale: 'de' });
+</script>
+```
+
+The instance has `open()`, `close()`, `update(options)` and `destroy()`.
+
 ### Flow
 
 1. **Trigger** — hovering the floating button shows one button per feedback
@@ -78,32 +115,37 @@ the widget yourself via `useFeedbackContext()`.
 
 ## Props
 
-| Prop               | Default                         | Purpose                                                         |
-| ------------------ | ------------------------------- | --------------------------------------------------------------- |
-| `webhookUrl`       | —                               | Where the payload is `POST`ed (required).                       |
-| `projectId`        | `'default'`                     | Sent as `payload.projectId`.                                    |
-| `user`             | `null`                          | Known submitter, sent as `payload.user`.                        |
-| `custom`           | `{}`                            | Extra data merged into `payload.custom`.                        |
-| `types`            | `['bug', 'feature', 'general']` | Offered feedback types — see [Feedback types](#feedback-types). |
-| `selectionMode`    | `'hybrid'`                      | See [Selection modes](#selection-modes).                        |
-| `autoDiscovery`    | `true`                          | Treat elements with `data-feedback-zone` as zones.              |
-| `screenshot`       | `false`                         | Enable screenshots, the image pane and image upload.            |
-| `screenshotCursor` | `false`                         | Include the mouse cursor (Pixelgenau only).                     |
-| `collectContact`   | `false`                         | Add optional name + e-mail inputs.                              |
-| `fields`           | `[]`                            | Your own inputs — see [Form fields](#form-fields).              |
-| `showType`         | `true`                          | Show the type selector in the form.                             |
-| `showUrl`          | `true`                          | Show the page URL in the form (always transmitted).             |
-| `position`         | `'bottom-right'`                | Corner of the floating trigger.                                 |
-| `theme`            | `'auto'`                        | `'light'`, `'dark'` or follow the system.                       |
-| `colors`           | —                               | Light-mode colours — see [Colours](#colours-and-theme).         |
-| `darkColors`       | —                               | Dark-mode colours.                                              |
-| `locale`           | `'en'`                          | Built-in texts: `'en'` or `'de'`.                               |
-| `messages`         | —                               | Override any text — see [Localization](#localization).          |
-| `retry`            | 3 retries, exponential backoff  | `{ maxRetries, baseDelay, maxDelay, backoffFactor }`.           |
-| `secret`           | —                               | Sign the body (`X-Feedback-Signature`, HMAC-SHA256).            |
-| `onSuccess`        | —                               | Called with the webhook response.                               |
-| `onError`          | —                               | Called when delivery finally fails.                             |
-| `trigger`          | floating button                 | Render-prop for your own button, or `null` for none.            |
+| Prop               | Default                         | Purpose                                                          |
+| ------------------ | ------------------------------- | ---------------------------------------------------------------- |
+| `webhookUrl`       | —                               | Where the payload is `POST`ed (required).                        |
+| `projectId`        | `'default'`                     | Sent as `payload.projectId`.                                     |
+| `user`             | `null`                          | Known submitter, sent as `payload.user`.                         |
+| `custom`           | `{}`                            | Extra data merged into `payload.custom`.                         |
+| `types`            | `['bug', 'feature', 'general']` | Offered feedback types — see [Feedback types](#feedback-types).  |
+| `selectionMode`    | `'hybrid'`                      | See [Selection modes](#selection-modes).                         |
+| `autoDiscovery`    | `true`                          | Treat elements with `data-feedback-zone` as zones.               |
+| `screenshot`       | `false`                         | Enable screenshots, the image pane and image upload.             |
+| `screenshotCursor` | `false`                         | Include the mouse cursor (Pixelgenau only).                      |
+| `mask`             | `[]`                            | Extra selectors to black out — see [Privacy](#privacy).          |
+| `collectContact`   | `false`                         | Add optional name + e-mail inputs.                               |
+| `fields`           | `[]`                            | Your own inputs — see [Form fields](#form-fields).               |
+| `showType`         | `true`                          | Show the type selector in the form.                              |
+| `showUrl`          | `true`                          | Show the page URL in the form (always transmitted).              |
+| `position`         | `'bottom-right'`                | Corner of the floating trigger.                                  |
+| `theme`            | `'auto'`                        | `'light'`, `'dark'` or follow the system.                        |
+| `colors`           | —                               | Light-mode colours — see [Colours](#colours-and-theme).          |
+| `darkColors`       | —                               | Dark-mode colours.                                               |
+| `locale`           | `'en'`                          | Built-in texts: `'en'` or `'de'`.                                |
+| `messages`         | —                               | Override any text — see [Localization](#localization).           |
+| `retry`            | 3 retries, exponential backoff  | `{ maxRetries, baseDelay, maxDelay, backoffFactor }`.            |
+| `secret`           | —                               | Sign the body (`X-Feedback-Signature`, HMAC-SHA256).             |
+| `diagnostics`      | `true`                          | Attach recent errors/requests — see [Diagnostics](#diagnostics). |
+| `beforeSend`       | —                               | Change or drop the payload before it is sent.                    |
+| `offlineQueue`     | `true`                          | Queue undeliverable feedback — see [Offline](#offline-queue).    |
+| `shadowDom`        | `true`                          | Render in a shadow root, isolated from the page's CSS.           |
+| `onSuccess`        | —                               | Called with the webhook response.                                |
+| `onError`          | —                               | Called when delivery finally fails.                              |
+| `trigger`          | floating button                 | Render-prop for your own button, or `null` for none.             |
 
 ## Selection modes
 
@@ -165,6 +207,76 @@ Excel) inserts the text only.
 
 Screenshots are delivered as base64 PNG data URLs (`screenshots: string[]`, plus
 `screenshot` = the first, for backward compatibility).
+
+## Privacy
+
+Screenshots show the page as the user sees it, including customer data. Three
+ways to keep it out:
+
+- **`data-feedback-mask`** on any element: it is blacked out in every
+  screenshot — the element's box and anything overflowing it. Password inputs
+  are always masked.
+- **`mask`** prop: extra CSS selectors, e.g. `mask={['.iban', '[data-pii]']}`.
+- **Schwärzen** tool in the image editor: the user blacks out areas by hand.
+
+Masks are painted onto the image before it reaches the dialog, so the hidden
+pixels never leave the browser. Undo in the editor only removes the user's own
+marks.
+
+## Diagnostics
+
+While the provider is mounted it records the last 50 console warnings/errors,
+uncaught errors and unhandled rejections, failed requests (`fetch` and XHR with
+status ≥ 400 or a network error, failed `<img>`/`<script>` loads) and SPA
+navigations. URLs are stored without query string and hash; messages are cut
+at 500 characters. When the widget opens, the entries so far are attached as
+`payload.diagnostics`; the form shows _Technische Details anhängen (n)_ with
+the list, and the submitter can untick it.
+
+Turn it off with `diagnostics={false}`, or filter with `beforeSend`:
+
+```tsx
+<FeedbackProvider
+  webhookUrl="/api/feedback"
+  beforeSend={(payload) => ({
+    ...payload,
+    diagnostics: payload.diagnostics.filter((d) => d.category !== 'console'),
+  })}
+/>
+```
+
+`beforeSend` may return a new payload, the same one, or `null` to drop it (the
+submitter still sees the thank-you view). It may be async.
+`getDiagnostics()` returns the current entries, e.g. for your own error dialog.
+
+## Offline queue
+
+When delivery fails for a reason that may pass (offline, network error, 5xx or
+429 after the retries), the payload is stored in IndexedDB and the dialog says
+it will be sent later. The queue is flushed when the browser comes back online,
+when the tab becomes visible again and whenever the widget mounts; `onSuccess`
+fires then. A 4xx rejection is not queued: the error shows and the draft stays.
+Entries expire after 7 days, at most 20 are kept, and two open tabs never send
+the same entry at once. A delivery whose response got lost is sent again, so
+de-duplicate by `feedbackId` on the receiving side. Turn it off with
+`offlineQueue={false}` (e.g. on shared computers).
+
+## Keyboard
+
+Tab reaches the floating button and moves straight into the type buttons; Enter
+starts. During selection, focus sits on _Ganzer Bildschirm_ and Escape cancels
+(back to the form if a draft exists). In the dialog the title field has focus,
+Tab stays inside, and Escape closes — after asking, when text or images would
+be lost. On close, focus returns to where it was.
+
+## Styling isolation
+
+The widget renders into a shadow root on a host element at the end of
+`<body>` (`[data-feedback-host]`), so global rules like `button { … }` or
+resets do not reach it. Its styles are applied through a constructable
+stylesheet, which a strict CSP allows. Pass `shadowDom={false}` to render into
+the page instead, e.g. to style it from outside or in tests that query
+`document` directly.
 
 ## Form fields
 
@@ -300,6 +412,7 @@ interface WebhookPayload {
   screenshot: string | null; // data:image/png;base64,…  (= screenshots[0])
   screenshots: string[];
   custom: Record<string, unknown>;
+  diagnostics: { timestamp; category; level; message }[]; // see Diagnostics
 }
 ```
 
