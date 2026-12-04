@@ -1,19 +1,21 @@
 import React, { useEffect, useRef, useState, useCallback } from 'react';
 import { format } from '../i18n.js';
+import { tint } from '../theme.js';
 import type { Messages } from '../i18n.js';
 
 /**
- * Full-screen screenshot viewer + annotator.
+ * Inline screenshot annotator (left pane of the feedback dialog).
  *
- * Shows the screenshot large and lets the user mark it up with the mouse:
- * freehand pen or rectangle, in a choice of colours, with undo / clear. On save
- * the annotations are flattened onto the image and returned as a PNG data URL.
+ * Shows the screenshot as large as the pane allows and lets the user mark it
+ * up: freehand pen or rectangle, in a choice of colours, with undo / clear.
+ * After every change the annotations are flattened onto the image and passed
+ * to `onChange` as a PNG data URL. Remount (key) it to load a different image.
  *
  * Dependency-free: a single <canvas> sized to the image's natural resolution
  * (so the export stays full-res) and scaled down for display.
  */
 
-type Tool = 'pen' | 'rect';
+type Tool = 'pen' | 'rect' | 'redact';
 
 interface Point {
   x: number;
@@ -22,25 +24,24 @@ interface Point {
 
 type Shape =
   | { type: 'pen'; color: string; width: number; points: Point[] }
-  | { type: 'rect'; color: string; width: number; start: Point; end: Point };
+  | { type: 'rect' | 'redact'; color: string; width: number; start: Point; end: Point };
 
 const COLORS = ['#ef4444', '#f59e0b', '#22c55e', '#3b82f6', '#111827', '#ffffff'];
 const DEFAULT_COLOR = '#ef4444';
 
 interface ScreenshotAnnotatorProps {
   src: string;
-  isDark: boolean;
+  /** Accent for the active tool. */
+  primary: string;
   messages: Messages;
-  onSave: (dataUrl: string) => void;
-  onClose: () => void;
+  onChange: (dataUrl: string) => void;
 }
 
 export function ScreenshotAnnotator({
   src,
-  isDark,
+  primary,
   messages,
-  onSave,
-  onClose,
+  onChange,
 }: ScreenshotAnnotatorProps) {
   const m = messages.annotator;
   const canvasRef = useRef<HTMLCanvasElement>(null);
@@ -51,6 +52,10 @@ export function ScreenshotAnnotator({
   const [color, setColor] = useState<string>(DEFAULT_COLOR);
   const [shapes, setShapes] = useState<Shape[]>([]);
   const [ready, setReady] = useState(false);
+  // onChange feeds the flattened image back as `src`; the base image must stay
+  // the one loaded at mount, or the strokes would be drawn twice.
+  const baseSrc = useRef(src);
+  const changed = useRef(false);
 
   // Stroke width in image-pixel space, scaled to the image so it reads well on
   // both small and large screenshots.
@@ -74,7 +79,13 @@ export function ScreenshotAnnotator({
     } else {
       const x = Math.min(s.start.x, s.end.x);
       const y = Math.min(s.start.y, s.end.y);
-      ctx.strokeRect(x, y, Math.abs(s.end.x - s.start.x), Math.abs(s.end.y - s.start.y));
+      const w = Math.abs(s.end.x - s.start.x);
+      const h = Math.abs(s.end.y - s.start.y);
+      if (s.type === 'redact') {
+        // Opaque fill: the covered pixels are gone once the image is flattened.
+        ctx.fillStyle = '#000';
+        ctx.fillRect(x, y, w, h);
+      } else ctx.strokeRect(x, y, w, h);
     }
   };
 
@@ -102,21 +113,19 @@ export function ScreenshotAnnotator({
       }
       setReady(true);
     };
-    img.src = src;
-  }, [src]);
+    img.src = baseSrc.current;
+  }, []);
 
   useEffect(() => {
     redraw();
   }, [redraw, ready]);
 
-  // Close on Escape.
+  // Hand the flattened image to the parent after the user changed the shapes.
   useEffect(() => {
-    const onKey = (e: KeyboardEvent) => {
-      if (e.key === 'Escape') onClose();
-    };
-    window.addEventListener('keydown', onKey);
-    return () => window.removeEventListener('keydown', onKey);
-  }, [onClose]);
+    if (!ready || !changed.current) return;
+    const canvas = canvasRef.current;
+    if (canvas) onChange(canvas.toDataURL('image/png'));
+  }, [shapes, ready, onChange]);
 
   const toCanvasCoords = (e: React.PointerEvent<HTMLCanvasElement>): Point => {
     const canvas = canvasRef.current!;
@@ -135,7 +144,7 @@ export function ScreenshotAnnotator({
     drawingRef.current =
       tool === 'pen'
         ? { type: 'pen', color, width, points: [p] }
-        : { type: 'rect', color, width, start: p, end: p };
+        : { type: tool, color, width, start: p, end: p };
     redraw();
   };
 
@@ -157,35 +166,31 @@ export function ScreenshotAnnotator({
       cur.type === 'pen'
         ? cur.points.length > 1
         : Math.abs(cur.end.x - cur.start.x) > 2 || Math.abs(cur.end.y - cur.start.y) > 2;
-    if (meaningful) setShapes((prev) => [...prev, cur]);
-    else redraw();
+    if (meaningful) {
+      changed.current = true;
+      setShapes((prev) => [...prev, cur]);
+    } else redraw();
   };
 
-  const handleUndo = () => setShapes((prev) => prev.slice(0, -1));
-  const handleClear = () => setShapes([]);
-
-  const handleSave = () => {
-    drawingRef.current = null;
-    redraw();
-    const canvas = canvasRef.current;
-    if (canvas) onSave(canvas.toDataURL('image/png'));
+  const handleUndo = () => {
+    changed.current = true;
+    setShapes((prev) => prev.slice(0, -1));
+  };
+  const handleClear = () => {
+    changed.current = true;
+    setShapes([]);
   };
 
-  const s = getStyles(isDark);
+  const s = getStyles(primary);
 
   return (
-    <div
-      style={s.overlay}
-      data-feedback-widget
-      role="dialog"
-      aria-modal="true"
-      aria-label={m.title}
-    >
+    <div style={s.root} role="group" aria-label={m.title}>
       <div style={s.toolbar}>
         <div style={s.group}>
           <button
             type="button"
             onClick={() => setTool('pen')}
+            aria-pressed={tool === 'pen'}
             style={{ ...s.toolBtn, ...(tool === 'pen' ? s.toolBtnActive : {}) }}
             title={m.penTitle}
           >
@@ -194,10 +199,20 @@ export function ScreenshotAnnotator({
           <button
             type="button"
             onClick={() => setTool('rect')}
+            aria-pressed={tool === 'rect'}
             style={{ ...s.toolBtn, ...(tool === 'rect' ? s.toolBtnActive : {}) }}
             title={m.rectTitle}
           >
             {m.rect}
+          </button>
+          <button
+            type="button"
+            onClick={() => setTool('redact')}
+            aria-pressed={tool === 'redact'}
+            style={{ ...s.toolBtn, ...(tool === 'redact' ? s.toolBtnActive : {}) }}
+            title={m.redactTitle}
+          >
+            {m.redact}
           </button>
         </div>
 
@@ -208,6 +223,7 @@ export function ScreenshotAnnotator({
               type="button"
               onClick={() => setColor(c)}
               aria-label={format(m.color, { color: c })}
+              aria-pressed={color === c}
               style={{
                 ...s.swatch,
                 backgroundColor: c,
@@ -238,15 +254,6 @@ export function ScreenshotAnnotator({
             {m.clear}
           </button>
         </div>
-
-        <div style={{ ...s.group, marginLeft: 'auto' }}>
-          <button type="button" onClick={onClose} style={s.cancelBtn}>
-            {m.cancel}
-          </button>
-          <button type="button" onClick={handleSave} style={s.saveBtn}>
-            {m.save}
-          </button>
-        </div>
       </div>
 
       <div style={s.canvasArea}>
@@ -257,30 +264,30 @@ export function ScreenshotAnnotator({
           onPointerUp={onPointerUp}
           onPointerLeave={onPointerUp}
           style={s.canvas}
+          data-testid="feedback-annotator-canvas"
         />
       </div>
     </div>
   );
 }
 
-function getStyles(isDark: boolean) {
-  void isDark;
+function getStyles(primary: string) {
   return {
-    overlay: {
-      position: 'fixed' as const,
-      inset: 0,
-      backgroundColor: 'rgba(0,0,0,0.85)',
-      zIndex: 10000,
+    root: {
+      flex: 1,
+      minHeight: 0,
       display: 'flex',
       flexDirection: 'column' as const,
-      fontFamily: 'system-ui, -apple-system, sans-serif',
+      borderRadius: '8px',
+      overflow: 'hidden',
+      backgroundColor: '#0f172a',
     },
     toolbar: {
       display: 'flex',
       alignItems: 'center',
       gap: '16px',
       flexWrap: 'wrap' as const,
-      padding: '10px 16px',
+      padding: '8px 12px',
       backgroundColor: '#111827',
       borderBottom: '1px solid #374151',
     },
@@ -296,9 +303,11 @@ function getStyles(isDark: boolean) {
       fontWeight: 500,
     },
     toolBtnActive: {
-      borderColor: '#3b82f6',
-      backgroundColor: '#1e3a5f',
-      color: '#93c5fd',
+      // Shorthands like the base style: React drops a longhand on toggle-off,
+      // which would also wipe the colour set by the shorthand.
+      border: `1px solid ${primary}`,
+      background: tint(primary, '#1f2937', 35),
+      color: '#ffffff',
     },
     swatch: {
       width: '22px',
@@ -317,36 +326,18 @@ function getStyles(isDark: boolean) {
       cursor: 'pointer',
       fontSize: '13px',
     },
-    cancelBtn: {
-      padding: '6px 14px',
-      borderRadius: '6px',
-      border: '1px solid #374151',
-      background: 'transparent',
-      color: '#cbd5e1',
-      cursor: 'pointer',
-      fontSize: '13px',
-    },
-    saveBtn: {
-      padding: '6px 16px',
-      borderRadius: '6px',
-      border: 'none',
-      backgroundColor: '#2563eb',
-      color: '#fff',
-      cursor: 'pointer',
-      fontSize: '13px',
-      fontWeight: 600,
-    },
     canvasArea: {
       flex: 1,
+      minHeight: 0,
       display: 'flex',
       alignItems: 'center',
       justifyContent: 'center',
-      overflow: 'auto',
-      padding: '16px',
+      overflow: 'hidden',
+      padding: '12px',
     },
     canvas: {
       maxWidth: '100%',
-      maxHeight: '82vh',
+      maxHeight: '100%',
       display: 'block',
       touchAction: 'none' as const,
       cursor: 'crosshair',

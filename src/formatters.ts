@@ -1,14 +1,18 @@
 import type { WebhookPayload, ZoneInfo, FeedbackContext } from './types.js';
 
-function formatType(type: WebhookPayload['type']): string {
-  const map = { bug: 'Bug Report', feature: 'Feature Request', general: 'General Feedback' };
-  return map[type];
-}
+const TYPE_LABELS: Record<string, string> = {
+  bug: 'Bug Report',
+  feature: 'Feature Request',
+  general: 'General Feedback',
+};
+// Custom types have no built-in label: fall back to their id.
+const typeLabel = (type: string) =>
+  Object.prototype.hasOwnProperty.call(TYPE_LABELS, type) ? TYPE_LABELS[type]! : type;
 
 export const formatters = {
   toMarkdown(payload: WebhookPayload): string {
     const lines: string[] = [
-      `## ${formatType(payload.type)}: ${payload.title}`,
+      `## ${typeLabel(payload.type)}: ${payload.title}`,
       '',
       payload.description,
       '',
@@ -24,18 +28,19 @@ export const formatters = {
     }
 
     if (Object.keys(payload.custom).length > 0) {
-      lines.push('', '### Custom Data', formatCustomData(payload.custom, 'markdown'));
+      lines.push('', '### Custom Data', formatCustomData(payload.custom));
     }
 
-    return lines
-      .filter((l) => l !== undefined)
-      .join('\n')
-      .trim();
+    if (payload.diagnostics?.length) {
+      lines.push('', '### Diagnostics', '```', ...diagnosticLines(payload), '```');
+    }
+
+    return lines.join('\n').trim();
   },
 
   toPlainText(payload: WebhookPayload): string {
     const lines: string[] = [
-      `${formatType(payload.type)}: ${payload.title}`,
+      `${typeLabel(payload.type)}: ${payload.title}`,
       '='.repeat(50),
       '',
       payload.description,
@@ -54,6 +59,10 @@ export const formatters = {
       lines.push('', `User: ${u.name ?? ''} <${u.email ?? ''}> (${u.id ?? 'anonymous'})`);
     }
 
+    if (payload.diagnostics?.length) {
+      lines.push('', 'Diagnostics:', ...diagnosticLines(payload));
+    }
+
     return lines.join('\n').trim();
   },
 
@@ -63,7 +72,7 @@ export const formatters = {
 
     return `
 <article>
-  <h2>${escape(formatType(payload.type))}: ${escape(payload.title)}</h2>
+  <h2>${escape(typeLabel(payload.type))}: ${escape(payload.title)}</h2>
   <p>${escape(payload.description).replace(/\n/g, '<br>')}</p>
   ${payload.zone ? `<p><strong>Zone:</strong> ${escape(payload.zone.label)}</p>` : ''}
   <table>
@@ -73,6 +82,7 @@ export const formatters = {
     <tr><th>Viewport</th><td>${payload.context.viewport.width}x${payload.context.viewport.height}</td></tr>
     <tr><th>Locale</th><td>${escape(payload.context.locale)}</td></tr>
   </table>
+  ${payload.diagnostics?.length ? `<h3>Diagnostics</h3>\n  <pre>${escape(diagnosticLines(payload).join('\n'))}</pre>` : ''}
 </article>`.trim();
   },
 
@@ -110,6 +120,13 @@ function formatUserInfo(user: NonNullable<WebhookPayload['user']>): string {
   return parts.join('\n');
 }
 
-function formatCustomData(custom: Record<string, unknown>, _format: 'markdown' | 'plain'): string {
+function formatCustomData(custom: Record<string, unknown>): string {
   return '```json\n' + JSON.stringify(custom, null, 2) + '\n```';
+}
+
+// `?.` above: payloads from before 0.6 have no diagnostics.
+function diagnosticLines(payload: WebhookPayload): string[] {
+  return (payload.diagnostics ?? []).map(
+    (d) => `${d.timestamp} [${d.level}] ${d.category}: ${d.message}`,
+  );
 }

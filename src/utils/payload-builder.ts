@@ -45,5 +45,6 @@ export function buildPayload(input: BuildPayloadInput): WebhookPayload {
     screenshot: input.screenshot ?? screenshots[0] ?? null,
     screenshots,
     custom: input.custom,
+    diagnostics: input.diagnostics ?? [],
   };
 }

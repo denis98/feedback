@@ -1,7 +1,27 @@
 import type { ReactNode } from 'react';
 import type { DeepPartial, Messages } from './i18n.js';
+import type { DiagnosticEntry } from './utils/diagnostics.js';
 
-export type FeedbackType = 'bug' | 'feature' | 'general';
+export type { DiagnosticEntry };
+
+/** Built-in types, or any id of your own (see FeedbackTypeOption). */
+// `string & {}` keeps editor autocompletion for the built-in ids.
+export type FeedbackType = 'bug' | 'feature' | 'general' | (string & {});
+
+/**
+ * A feedback type with its own wording. Built-in ids take their labels and
+ * icon from the locale unless overridden here; a custom id should set `label`.
+ */
+export interface FeedbackTypeOption {
+  /** Sent as `payload.type`. */
+  id: FeedbackType;
+  /** Label in the form's type selector. Default: built-in label, else `id`. */
+  label?: string;
+  /** Label on the floating trigger. Default: built-in short label, else `label`. */
+  shortLabel?: string;
+  /** Optional emoji or short text shown before the label. Default: none. */
+  icon?: string;
+}
 
 export type SelectionMode = 'zone' | 'pixel' | 'hybrid' | 'region' | 'none';
 
@@ -14,6 +34,22 @@ export interface ClipRect {
 }
 
 export type Theme = 'light' | 'dark' | 'auto';
+
+/** Widget colours (any CSS colour). See `colors` / `darkColors`. */
+export interface FeedbackColors {
+  /** Brand colour: trigger, primary buttons, selected type, links, focus marks. */
+  primary: string;
+  /** Text on `primary`. */
+  onPrimary: string;
+  /** Dialog and type-picker background. */
+  background: string;
+  text: string;
+  /** Hints, placeholders, secondary text. */
+  mutedText: string;
+  border: string;
+  /** Inputs and secondary buttons. */
+  inputBackground: string;
+}
 
 export type Position = 'bottom-right' | 'bottom-left' | 'top-right' | 'top-left';
 
@@ -77,6 +113,12 @@ export interface WebhookPayload {
   /** All attached screenshots (base64 PNG data URLs). */
   screenshots: string[];
   custom: Record<string, unknown>;
+  /**
+   * What happened before the feedback was opened (console warnings/errors,
+   * uncaught errors, failed requests, navigations), oldest first. Empty when
+   * `diagnostics` is off or the submitter unticked it.
+   */
+  diagnostics: DiagnosticEntry[];
 }
 
 export interface WebhookResponse {
@@ -103,7 +145,6 @@ export type WidgetPhase = 'idle' | 'selecting' | 'capturing' | 'form';
 
 export interface TriggerRenderProps {
   open: () => void;
-  isOpen: boolean;
 }
 
 export interface FeedbackProviderConfig {
@@ -111,13 +152,19 @@ export interface FeedbackProviderConfig {
   projectId?: string;
   user?: UserInfo | null;
   custom?: Record<string, unknown>;
-  types?: FeedbackType[];
+  /** Types offered, in order; the first is preselected. Default: bug, feature, general. */
+  types?: (FeedbackType | FeedbackTypeOption)[];
   retry?: Partial<RetryConfig>;
   selectionMode?: SelectionMode;
   autoDiscovery?: boolean;
   screenshot?: boolean;
   /** Include mouse cursor in screenshot. Default: false. Only affects Screen Capture API. */
   screenshotCursor?: boolean;
+  /**
+   * CSS selectors of elements to black out in every screenshot, in addition
+   * to `[data-feedback-mask]` and password inputs (always masked).
+   */
+  mask?: string[];
   /**
    * Show optional name + email fields in the form so anonymous submitters can
    * leave contact details (to be thanked / followed up by email). Prefilled
@@ -135,6 +182,13 @@ export interface FeedbackProviderConfig {
   fields?: FeedbackField[];
   position?: Position;
   theme?: Theme;
+  /**
+   * Colour overrides for light mode. `primary`/`onPrimary` also apply in dark
+   * mode unless `darkColors` sets them.
+   */
+  colors?: Partial<FeedbackColors>;
+  /** Colour overrides for dark mode (`theme="dark"`, or `auto` on a dark system). */
+  darkColors?: Partial<FeedbackColors>;
   /**
    * Selects the built-in message pack: `'en'` (default) or `'de'`. Unknown
    * locales fall back to English. Combine with `messages` to add languages.
@@ -157,6 +211,31 @@ export interface FeedbackProviderConfig {
    * regardless (in `context.url` and appended to the description). Default: true.
    */
   showUrl?: boolean;
+  /**
+   * Record console warnings/errors, uncaught errors, failed requests and
+   * navigations (last 50, URLs without query string) and attach them to the
+   * feedback. The submitter sees them and can untick them. Default: true.
+   */
+  diagnostics?: boolean;
+  /**
+   * Keep feedback that cannot be delivered (offline, network error, 5xx/429
+   * after retries) in IndexedDB and send it when the browser is back online
+   * or the widget loads again. `onSuccess` fires on that later delivery. Set
+   * `false` to show an error instead (e.g. on shared computers). Default: true.
+   */
+  offlineQueue?: boolean;
+  /**
+   * Render the widget in a shadow root so the page's CSS cannot restyle it.
+   * Set `false` to render into the page DOM (e.g. to style it yourself, or
+   * for tests that query `document`). Default: true.
+   */
+  shadowDom?: boolean;
+  /**
+   * Last chance to change or drop the payload before it is sent (e.g. to
+   * strip data). Return `null` to drop it; the submitter still sees the
+   * thank-you view. Errors thrown here are shown like delivery errors.
+   */
+  beforeSend?: (payload: WebhookPayload) => WebhookPayload | null | Promise<WebhookPayload | null>;
   onSuccess?: (result: WebhookResponse) => void;
   onError?: (error: Error) => void;
   secret?: string;
@@ -174,17 +253,17 @@ export interface ResolvedConfig {
   projectId: string;
   user: UserInfo | null;
   custom: Record<string, unknown>;
-  types: FeedbackType[];
-  retry: RetryConfig;
+  types: Required<FeedbackTypeOption>[];
+  retry: Partial<RetryConfig> | undefined;
   selectionMode: SelectionMode;
-  autoDiscovery: boolean;
   screenshot: boolean;
-  screenshotCursor: boolean;
-  collectContact: boolean;
   fields: FeedbackField[];
   position: Position;
   theme: Theme;
-  locale: string;
+  /** Dark mode in effect (theme, or the system setting for `auto`). */
+  dark: boolean;
+  /** Palette for the current mode, defaults merged with overrides. */
+  colors: FeedbackColors;
   /** Resolved message dictionary (built-in pack merged with overrides). */
   messages: Messages;
   showType: boolean;
@@ -192,6 +271,8 @@ export interface ResolvedConfig {
   onSuccess?: ((result: WebhookResponse) => void) | undefined;
   onError?: ((error: Error) => void) | undefined;
   secret?: string | undefined;
+  beforeSend?: FeedbackProviderConfig['beforeSend'];
+  offlineQueue: boolean;
 }
 
 export interface FeedbackContextValue {
@@ -201,8 +282,6 @@ export interface FeedbackContextValue {
   unregisterZone: (id: string) => void;
   /** Current phase of the widget state machine */
   phase: WidgetPhase;
-  /** @deprecated use phase instead */
-  isOpen: boolean;
   /** Enter selection mode (or form directly when selectionMode=none) */
   openWidget: () => void;
   /**
@@ -216,6 +295,13 @@ export interface FeedbackContextValue {
   skipSelection: () => void;
   /** Close and reset everything */
   closeWidget: () => void;
+  /**
+   * Leave selection without capturing: back to the form when a draft exists
+   * (e.g. after "add image"), otherwise close.
+   */
+  cancelSelection: () => void;
+  /** The draft holds input or images that closing would discard. */
+  draftDirty: boolean;
   selectedZone: ZoneInfo | null;
   setSelectedZone: (zone: ZoneInfo | null) => void;
   /**
@@ -223,6 +309,9 @@ export interface FeedbackContextValue {
    * Survives SPA navigation between opening and submitting.
    */
   pageUrl: string;
+  /** Capture via the Screen Capture API (exact, one permission prompt) instead of the DOM render. */
+  pixelPerfect: boolean;
+  setPixelPerfect: (on: boolean) => void;
 
   // ── Draft (lifted here so it survives the modal unmounting during capture
   //    and SPA page navigation between captures) ──
@@ -241,6 +330,10 @@ export interface FeedbackContextValue {
   updateScreenshotAt: (index: number, dataUrl: string) => void;
   /** Remove a collected screenshot. */
   removeScreenshotAt: (index: number) => void;
+  /** Append an image (e.g. pasted from the clipboard) as a screenshot. */
+  addScreenshot: (dataUrl: string) => void;
+  /** Diagnostics recorded up to the moment the widget opened. */
+  diagnostics: DiagnosticEntry[];
 }
 
 export interface BuildPayloadInput {
@@ -253,6 +346,7 @@ export interface BuildPayloadInput {
   projectId: string;
   user: UserInfo | null;
   custom: Record<string, unknown>;
+  diagnostics?: DiagnosticEntry[];
   /**
    * URL of the page the feedback is about. Captured when the widget opens so it
    * survives SPA navigation between opening and submitting. Falls back to
